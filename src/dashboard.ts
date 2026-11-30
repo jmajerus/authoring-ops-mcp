@@ -119,44 +119,6 @@ function elsewhere(s: Snapshot): string {
   return `<p>${attention(rest.length)} <span class="s">outside the services: ${esc(where.join("; "))}</span></p>`;
 }
 
-/** The dashboard's pointer to /clients: how many are known, as the viewer may see them. */
-function clientsLine(s: Snapshot, lan: boolean): string {
-  const shown = s.clients.filter((c) => lan || !c.private).length;
-  const subs = s.subscribers?.ok ? s.subscribers.items.length : 0;
-  if (!shown && !subs) return "";
-  return `<p><a href="/clients">${shown ? `${shown} known client${shown === 1 ? "" : "s"}` : "Clients"}</a>${subs ? ` <span class="s">and ${subs} terminology subscriber${subs === 1 ? "" : "s"}</span>` : ""}</p>`;
-}
-
-/**
- * Who uses the suite from outside it. Known clients only, from the config: new ones turn up before anyone lists
- * them. A client that subscribes to the terminology shows when it last asked; the others can't be seen from here.
- * Private clients, and repositories, are for the LAN.
- */
-export function clientsPage(s: Snapshot | undefined, suite: string, options: { lan?: boolean; now?: number } = {}): string {
-  const { lan = false, now = Date.now() } = options;
-  const head = `${pageHead(`Clients · ${suite} suite`)}<p class="s"><a href="/">${esc(suite)} suite</a></p>`;
-  if (!s) return `${head}<h1>Clients</h1><p class="s">The first poll is still running. This page reloads by itself.</p></body></html>`;
-  const subs = s.subscribers?.ok ? s.subscribers.items : [];
-  const service = (name: string) => {
-    const v = s.services.find((x) => x.name === name);
-    const href = v?.public ?? (v ? servicePath(name) : undefined);
-    return href ? `<a href="${esc(href)}">${esc(name.replace(/-mcp$/, ""))}</a>` : esc(name);
-  };
-  const clients = s.clients.filter((c) => lan || !c.private);
-  const rows = clients.map((c) => {
-    const sub = subs.find((u) => u.id === c.name);
-    const seen = sub ? `${sub.blocked ? pill("down", "blocked") : sub.pending ? pill("stale", `${sub.pending} behind`) : pill("up", "current")} <span class="s">${time(sub.last_seen, now)}</span>` : "";
-    const name = c.public ? link(c.public, c.name) : esc(c.name);
-    const repo = lan && c.repo ? link(`https://github.com/${c.repo}`, c.repo) : "";
-    return `<tr><td>${name}${c.private ? ` <span class="s">LAN only</span>` : ""}</td><td class="w">${esc(c.about)}</td><td class="w">${c.uses.map(service).join(", ")}</td><td>${seen}</td><td>${repo}</td></tr>`;
-  }).join("\n");
-  return `${head}<h1>Clients <span class="s">known so far</span></h1>
-<p class="s">Projects outside the suite that use it. Not the whole of them: a new one is used before it's listed. Only a terminology subscriber can be seen from here; the rest are as listed. Polled ${time(s.polled_at, now)} ago.</p>
-${rows ? `<div class="wrap"><table><thead><tr><th>Client</th><th>What it is</th><th>Uses</th><th>Terminology</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : `<p class="s">None listed${lan ? "" : " publicly"}.</p>`}
-${subscribersTable(s, now, lan)}
-</body></html>`;
-}
-
 function subscribersTable(s: Snapshot, now: number, admin: boolean): string {
   const subs = s.subscribers;
   if (!subs) return "";
@@ -301,7 +263,7 @@ ${admin ? adminSection(s, options.worklist) : ""}
 <h2>Services</h2>
 ${servicesTable(s, now, admin, lan)}
 <p class="s">${s.tools_total} tools across the suite${budget}${s.services.some((v) => v.name === `${s.suite}-ops-mcp`) ? "" : `, counting this server's ${s.skills ? "four" : "two"}`}. The portal's own toggles aren't visible from here.</p>
-${clientsLine(s, admin || lan)}
+${subscribersTable(s, now, admin)}
 ${skillsSection(s)}
 <p class="s" style="margin-top:32px">${esc(s.suite)}-ops-mcp ${VERSION}${admin ? ` · <a href="/">public page</a> · <a href="/api/status">/api/status</a> · <a href="/health">/health</a>` : lan ? ` · <a href="/admin">admin</a>` : ""}</p>
 </body></html>`;

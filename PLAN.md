@@ -110,10 +110,7 @@ One page, reloaded every minute:
    page shows the count only. Findings whose fix is in no service
    get one line under the table. The severities stay in the `findings` tool, for agents; the page says only
    "needs attention".
-2. **Clients** (built): a line linking to `/clients`, its own page: the known clients from the config's
-   `clients` list (what each is, which services it uses; private ones and repositories on the LAN only),
-   billed as known so far, never the whole of them. A client that subscribes to the terminology shows its
-   state there, and terminology-mcp's registry (state, schemes, last seen) is the table below it.
+2. **Subscribers** (built): terminology-mcp's registry (state, schemes, last seen).
 3. **Skills** (built): the pinned authoring-skills ref and commit, the skills' names, and whether every tool
    they call is still listed.
 

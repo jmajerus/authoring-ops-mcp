@@ -18,16 +18,6 @@
       "fork": { "repo": "jmajerus/zotero-mcp", "branch": "lan",
       "deploy": { "ssh": "root@zotero-mcp.localdomain", "venv": "/opt/zotero-mcp/venv", "package": "zotero-mcp-server", "unit": "zotero-mcp.service" } } }
   ],
-  "clients": [
-    { "name": "concept-clusters", "about": "A puzzle game of concept clusters", "repo": "jmajerus/concept-clusters", "public": "https://clusters.majerus.us/", "uses": ["terminology-mcp", "corpus-mcp", "quote-mcp"] },
-    { "name": "dehumanization-frameworks", "about": "Definitions from the manuscript", "repo": "jmajerus/dehumanization-frameworks", "uses": ["terminology-mcp"], "private": true },
-    { "name": "dehumanization-patterns", "about": "Working patterns from the manuscript", "repo": "jmajerus/dehumanization-patterns", "uses": ["terminology-mcp"], "private": true },
-    { "name": "iasp-build", "about": "Pandoc builds of IASP manuscripts", "repo": "jmajerus/iasp-build", "uses": ["iasp-mcp", "terminology-mcp"] },
-    { "name": "id-linkcite", "about": "Persistent identifiers for terms", "repo": "jmajerus/id-linkcite", "public": "https://id.linkcite.org/", "uses": ["terminology-mcp"] },
-    { "name": "quote-atlas", "about": "Concept maps that open tagged quotations", "repo": "jmajerus/quote-atlas", "uses": ["quote-mcp"], "private": true },
-    { "name": "semantic-converge", "about": "A word game of fusing terms", "uses": ["terminology-mcp"], "private": true },
-    { "name": "struggle-against-dehumanization", "repo": "jmajerus/struggle-against-dehumanization", "uses": ["corpus-mcp", "terminology-mcp"], "private": true }
-  ],
   "subscribers": {
     "url": "http://terminology-mcp.localdomain:8000/api/subscribers",
     "owner": "jmajerus/terminology-mcp"

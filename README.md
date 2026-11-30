@@ -15,7 +15,7 @@ It reads and reports, and changes nothing. See [PLAN.md](PLAN.md) for what is bu
 
 | | |
 |---|---|
-| Pages | `https://authoring-ops.majerus.us/` and `/clients` (public); http://authoring-ops-mcp.localdomain:8000/admin (LAN) |
+| Pages | `https://authoring-ops.majerus.us/` (public); http://authoring-ops-mcp.localdomain:8000/admin (LAN) |
 | MCP | `https://authoring-ops-mcp.majerus.us/mcp`, behind Cloudflare Access, added to the portal with the prefix `suite` |
 
 ## Tools

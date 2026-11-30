@@ -1,4 +1,4 @@
-import type { ClientConfig, SuiteConfig } from "./config.js";
+import type { SuiteConfig } from "./config.js";
 import { type Finding, type ServiceState, findFindings, ownToolNames, toolsTotal } from "./findings.js";
 import {
   type ChecksState, type Deployed, type FetchJson, type ListTools, type StatsState, type SubscribersState, type ToolsState,
@@ -21,8 +21,6 @@ export interface Snapshot {
   tool_budget?: number;
   skills?: { version: SkillsVersion; names: string[]; tools_checked: number; list: SkillRow[] };
   findings: Finding[];
-  /** Known clients, from the config: what uses the suite from outside it. */
-  clients: ClientConfig[];
 }
 
 /** One skill, for the pages: what it does, the services whose tools it calls, and any of those tools now gone. */
@@ -155,7 +153,6 @@ export class Poller {
         list: skillRows(this.skills, services),
       } } : {}),
       findings,
-      clients: config.clients,
     };
     return this.snapshot;
   }

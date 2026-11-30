@@ -7,7 +7,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { describe, expect, it } from "vitest";
 import { parseConfig } from "../src/config.js";
-import { ago, clientsPage, dashboardPage, servicePage } from "../src/dashboard.js";
+import { ago, dashboardPage, servicePage } from "../src/dashboard.js";
 import { VERSION } from "../src/version.js";
 import { instructions, statusOf } from "../src/mcp.js";
 import { Poller } from "../src/poller.js";
@@ -202,32 +202,6 @@ describe("polling", () => {
       { id: "cross-service:waiting", severity: "drift", fix: "a person", summary: "waiting: 2 found.", link: "http://h/worklist" },
     ]);
     expect(JSON.stringify(s.findings)).not.toContain("x is waiting"); // the examples stay on the worklist
-  });
-
-  it("lists the known clients on their own page, private ones and repositories on the LAN only", async () => {
-    const withClients = parseConfig({ ...JSON.parse(JSON.stringify(config)), clients: [
-      { name: "zed", about: "A game", repo: "me/zed", public: "https://zed.example/", uses: ["a-mcp"] },
-      { name: "a-mcp", about: "Subscribes", uses: ["a-mcp", "b-mcp"] },
-      { name: "secret", about: "Not yet", repo: "me/secret", uses: ["b-mcp"], private: true },
-    ] });
-    expect(withClients.clients.map((c) => c.name)).toEqual(["a-mcp", "secret", "zed"]);
-    expect(() => parseConfig({ ...JSON.parse(JSON.stringify(config)), clients: [{ name: "x", uses: ["nope-mcp"] }] })).toThrow(/x uses nope-mcp/);
-    const poller = new Poller(withClients, new Store(), {
-      clock: () => new Date("2026-11-16T12:00:00Z"),
-      fetchJson: async (url) => (url.endsWith("/health") ? { ok: true } : url.includes("subscribers")
-        ? { version: 7, subscribers: [{ id: "a-mcp", label: "A", schemes: ["s"], pending: 2, lastSeen: "2026-11-16T11:00:00Z" }] } : { checks: [] }),
-      listTools: async () => ["x"],
-    });
-    const s = await poller.poll();
-    const now = Date.parse("2026-11-16T12:00:00Z");
-    const open = clientsPage(s, "test", { now });
-    for (const shown of [`<a href="https://zed.example/">zed</a>`, "known so far", "2 behind", "Terminology subscribers"]) expect(open).toContain(shown);
-    for (const hidden of ["secret", "me/zed", "github.com"]) expect(open).not.toContain(hidden);
-    const lan = clientsPage(s, "test", { lan: true, now });
-    for (const shown of ["secret", "LAN only", `<a href="https://github.com/me/zed">me/zed</a>`]) expect(lan).toContain(shown);
-    expect(dashboardPage(s, "test", { now })).toContain(`<a href="/clients">2 known clients</a>`);
-    expect(dashboardPage(s, "test", { lan: true, now })).toContain(`<a href="/clients">3 known clients</a>`);
-    expect(dashboardPage(s, "test", { now })).not.toContain("Terminology subscribers");
   });
 
   it("lists itself as a service when the config names it, with its own deploy, tools, and findings", async () => {
@@ -457,10 +431,7 @@ describe("the server", () => {
 
       expect(await (await fetch(`${base}/`)).text()).toContain(`<a href="/admin">admin</a>`);
       const admin = await (await fetch(`${base}/admin`)).text();
-      // The subscriber's reason is on /clients now, from the LAN only.
-      expect(await (await fetch(`${base}/clients`)).text()).toContain("scheme s gone at 10.0.0.9");
-      expect(await (await fetch(`${base}/clients`, { headers: { "cf-ray": "x" } })).text()).not.toContain("10.0.0.9");
-      for (const shown of ["ECONNREFUSED", "http://a.localdomain/admin", "http://h/worklist", "Poll now", "https://github.com/me/a-mcp/commit/abcdef0", `<a href="https://portal.example/">The portal</a>`]) expect(admin).toContain(shown);
+      for (const shown of ["ECONNREFUSED", "10.0.0.9", "http://a.localdomain/admin", "http://h/worklist", "Poll now", "https://github.com/me/a-mcp/commit/abcdef0", `<a href="https://portal.example/">The portal</a>`]) expect(admin).toContain(shown);
 
       const polled = poller.snapshot!.polled_at;
       w.tick(1);
