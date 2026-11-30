@@ -155,6 +155,30 @@ describe("polling", () => {
     expect(s.services[1].tools?.names).toEqual(["three"]); // the last good listing is kept
   });
 
+  it("lists a service with /health again at a new deploy, a poll by hand, or six hours on", async () => {
+    // b-mcp has no /health, so it's listed every poll: each poll below counts 1 for b, 2 when a is listed too.
+    const { w, poller } = world();
+    const poll = (relist = false) => poller.poll(relist);
+    await poll();
+    const base = w.listed;
+    w.tick(60); await poll();
+    expect(w.listed - base).toBe(1); // an hour on, the same deploy: a isn't listed
+    w.listed = base; // so the counts below read from here
+    w.tick(1); w.health = { ok: true, version: "1.0.1" }; await poll();
+    expect(w.listed - base).toBe(2); // a new version: a, and b as every poll
+    w.tick(1); w.health = new Error("ECONNREFUSED"); await poll();
+    expect(w.listed - base).toBe(3); // down: a's last listing stands
+    w.tick(7 * 60); await poll(true);
+    expect(w.listed - base).toBe(4); // however old, and even by hand
+    expect(poller.snapshot!.services[0].tools).toMatchObject({ ok: true, names: ["one", "two"] });
+    w.tick(1); w.health = { ok: true, version: "1.0.1" }; await poll();
+    expect(w.listed - base).toBe(6); // back, after seven hours: a is listed again
+    w.tick(1); await poll(true);
+    expect(w.listed - base).toBe(8); // by hand
+    w.tick(6 * 60); await poll();
+    expect(w.listed - base).toBe(10); // six hours on
+  });
+
   it("tells a service that's up but won't list its tools from one that's down", async () => {
     const { w, poller } = world();
     w.tools["http://a/mcp"] = new Error("HTTP 500");
@@ -292,9 +316,9 @@ describe("skills", () => {
     const { w, poller } = world(loadSkills(skillsDir()));
     w.tools["http://a/mcp"] = ["two"];
     expect((await poller.poll()).findings).toMatchObject([{ id: "skills:missing:a-mcp:one", severity: "fail", fix: "me/a-mcp; or me/skills, if the rename was meant" }]);
-    w.tick(11);
+    w.tick(1);
     w.tools["http://a/mcp"] = new Error("HTTP 500");
-    expect(ids(await poller.poll())).toEqual(["mcp:a-mcp"]);
+    expect(ids(await poller.poll(true))).toEqual(["mcp:a-mcp"]);
   });
 
   it("reports a tool a skill names that the list doesn't watch, a service the suite lacks, and a missing list", async () => {

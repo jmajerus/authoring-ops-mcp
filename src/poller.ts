@@ -47,8 +47,16 @@ export function skillRows(skills: SkillSet, services: ServiceState[]): SkillRow[
   });
 }
 
-/** Tools change at a deploy, not between polls. A service with no /health is listed every poll: it's the only sign of life. */
-const LISTING_SECONDS = 600;
+/**
+ * Tools change at a deploy, not between polls. A service is listed again when its /health reports a new deploy
+ * (version or deployed commit), when someone polls by hand, and otherwise every six hours, for a /health that
+ * reports neither. A service with no /health is listed every poll: it's the only sign of life.
+ */
+const LISTING_SECONDS = 6 * 3600;
+
+/** What a /health says about the deploy, to notice a new one. Empty when it says nothing. */
+const deployOf = (h: { version?: string; deployed?: Deployed } | undefined) =>
+  h?.version || h?.deployed?.commit ? JSON.stringify([h.version, h.deployed?.commit, h.deployed?.at]) : "";
 
 /** A fork moves when someone pushes to it or upstream releases: once an hour is plenty, and well inside GitHub's anonymous limit. */
 const FORK_SECONDS = 3600;
@@ -65,6 +73,8 @@ export class Poller {
   snapshot: Snapshot | undefined;
   private running: Promise<Snapshot> | undefined;
   private readonly tools = new Map<string, ToolsState>();
+  /** Each service's deploy as its /health reported it when last listed. */
+  private readonly listedAt = new Map<string, string>();
   private readonly forks = new Map<string, ForkState>();
   private readonly stats = new Map<string, StatsState>();
   private readonly get: FetchJson;
@@ -86,9 +96,13 @@ export class Poller {
     this.skills = deps.skills;
   }
 
-  /** Polls now. Calls made while a poll is running share it. */
-  poll(): Promise<Snapshot> {
-    return (this.running ??= this.pollOnce().finally(() => { this.running = undefined; }));
+  /**
+   * Polls now. Calls made while a poll is running share it. `relist` lists every service's tools afresh, for a
+   * poll by hand (after a deploy, say); while another poll is running, it waits for that one and polls again.
+   */
+  poll(relist = false): Promise<Snapshot> {
+    if (relist && this.running) return this.running.catch(() => undefined).then(() => this.poll(true));
+    return (this.running ??= this.pollOnce(relist).finally(() => { this.running = undefined; }));
   }
 
   /** The last snapshot, or the first poll's. */
@@ -103,24 +117,30 @@ export class Poller {
     return seconds > 0 ? setInterval(run, seconds * 1000).unref() : undefined;
   }
 
-  private async pollOnce(): Promise<Snapshot> {
+  private async pollOnce(relist = false): Promise<Snapshot> {
     const { config } = this;
     const at = this.clock().toISOString();
     const installed = this.installed();
     const [probed, subscribers, checks] = await Promise.all([
       Promise.all(config.services.map(async (service) => {
         const last = this.tools.get(service.name);
-        const fresh = last?.ok && last.ok_at && Date.parse(at) - Date.parse(last.ok_at) < LISTING_SECONDS * 1000;
         const lastFork = this.forks.get(service.name);
         const now = installed[service.name];
         // A deploy since the last check is news now, not in up to an hour.
         const forkFresh = lastFork && lastFork.installed?.commit === now?.commit && Date.parse(at) - Date.parse(lastFork.checked_at) < FORK_SECONDS * 1000;
-        const [health, tools, fork, stats] = await Promise.all([
+        const [health, fork, stats] = await Promise.all([
           service.health ? probeHealth(service.health, this.get, at) : undefined,
-          !service.mcp ? undefined : service.health && fresh ? last : probeTools(service.mcp, this.list, at, last),
           !service.fork ? undefined : forkFresh ? lastFork : probeFork(githubRepo(service.upstream)!, service.fork, this.github, at, lastFork, now),
           service.stats ? probeStats(service.stats.url, this.get, at, this.stats.get(service.name)) : undefined,
         ]);
+        // After /health, which says whether there's been a deploy since the last listing. While /health is down,
+        // the last listing stands, however old: asking a service that's down for its tools tells nothing new.
+        const deploy = health?.ok ? deployOf(health) : "";
+        const down = !!health && !health.ok && !!last;
+        const fresh = down || (!relist && last?.ok && last.ok_at && Date.parse(at) - Date.parse(last.ok_at) < LISTING_SECONDS * 1000
+          && deploy === (this.listedAt.get(service.name) ?? ""));
+        const tools = !service.mcp ? undefined : service.health && fresh ? last : await probeTools(service.mcp, this.list, at, last);
+        if (tools && tools !== last) this.listedAt.set(service.name, deploy);
         if (tools) this.tools.set(service.name, tools);
         if (fork) this.forks.set(service.name, fork);
         if (stats) this.stats.set(service.name, stats);

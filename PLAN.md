@@ -160,8 +160,11 @@ The two skill tools are registered only when the release carries skills.
   `holdings_status`. With the prefix `suite` they read as the first draft wanted: `suite_status`.
 - **`dependencies`, not `checks`, in the health contract.** holdings-mcp's `/health` already uses `checks`
   for a summary object.
-- **zotero-mcp is listed every poll**, not every ten minutes: with no `/health`, its listing is the only sign
-  of life, and a ten-minute cache would hide an outage for ten minutes.
+- **Tools are listed at a deploy, not on a timer.** A service with `/health` is listed again when its health
+  reports a new version or deployed commit, when someone polls by hand (`Poll now`, `POST /api/poll`), and
+  otherwise every six hours, for a health that reports neither (provenance-mcp's). Tools change only at a deploy.
+- **zotero-mcp is listed every poll**: with no `/health`, its listing is the only sign of life, and a cached
+  listing would hide an outage.
 - **A public page at `/` and an admin page at `/admin`**, as the sibling servers have. `/` is safe for anyone to
   see (findings' `summary` only; `detail`, addresses, and links to writable pages stay off it) and is open through
   the tunnel without a token, as holdings-mcp's root is. It is served on its own hostname,
