@@ -26,6 +26,21 @@ export interface ServiceConfig {
   third_party: boolean;
 }
 
+/** Something outside the suite that uses it. Known clients only: the list is never the whole of them. */
+export interface ClientConfig {
+  name: string;
+  /** What it is, in a few words. */
+  about?: string;
+  /** Its repository, as owner/name: linked on the LAN only, like the services'. */
+  repo?: string;
+  /** Its own public page. */
+  public?: string;
+  /** The suite's services it calls, by name. */
+  uses: string[];
+  /** Shown on the LAN only: a private project, or one not ready to name. */
+  private: boolean;
+}
+
 export interface SuiteConfig {
   suite: string;
   portal?: string;
@@ -43,6 +58,7 @@ export interface SuiteConfig {
   guidance: string[];
   /** This server's own row in the services list: its repository, public page, and admin page. Unset: no row. */
   self?: { repo?: string; public?: string; admin?: string };
+  clients: ClientConfig[];
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -117,8 +133,31 @@ export function parseConfig(raw: unknown): SuiteConfig {
       ...(raw.self.public !== undefined ? { public: httpUrl(raw.self.public, "self.public", true) } : {}),
       ...(raw.self.admin !== undefined ? { admin: httpUrl(raw.self.admin, "self.admin", true) } : {}),
     } } : {}),
+    clients: parseClients(raw.clients, services.map((s) => s.name)),
     guidance: Array.isArray(raw.guidance) ? raw.guidance.map((line, i) => text(line, `guidance[${i}]`)) : [],
   };
+}
+
+function parseClients(raw: unknown, services: string[]): ClientConfig[] {
+  if (raw === undefined) return [];
+  if (!Array.isArray(raw)) throw new Error("clients must be a list.");
+  const clients = raw.map((c, i): ClientConfig => {
+    if (!isObject(c)) throw new Error(`clients[${i}] must be an object.`);
+    const name = text(c.name, `clients[${i}].name`);
+    if (!Array.isArray(c.uses)) throw new Error(`${name}.uses must list the services it calls.`);
+    const uses = c.uses.map((u, j) => text(u, `${name}.uses[${j}]`));
+    const unknown = uses.find((u) => !services.includes(u));
+    if (unknown) throw new Error(`${name} uses ${unknown}, which isn't a service in this suite.`);
+    return {
+      name, uses, private: c.private === true,
+      ...(c.about !== undefined ? { about: text(c.about, `${name}.about`) } : {}),
+      ...(c.repo !== undefined ? { repo: text(c.repo, `${name}.repo`) } : {}),
+      ...(c.public !== undefined ? { public: httpUrl(c.public, `${name}.public`, true) } : {}),
+    };
+  });
+  const twice = clients.find((c, i) => clients.findIndex((o) => o.name === c.name) !== i);
+  if (twice) throw new Error(`clients lists ${twice.name} twice.`);
+  return clients.sort((a, b) => a.name.localeCompare(b.name));
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): SuiteConfig {
