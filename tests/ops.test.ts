@@ -168,12 +168,15 @@ describe("polling", () => {
     expect(w.listed - base).toBe(2); // a new version: a, and b as every poll
     w.tick(1); w.health = new Error("ECONNREFUSED"); await poll();
     expect(w.listed - base).toBe(3); // down: a's last listing stands
+    w.tick(7 * 60); await poll(true);
+    expect(w.listed - base).toBe(4); // however old, and even by hand
+    expect(poller.snapshot!.services[0].tools).toMatchObject({ ok: true, names: ["one", "two"] });
     w.tick(1); w.health = { ok: true, version: "1.0.1" }; await poll();
-    expect(w.listed - base).toBe(4); // back, same deploy
+    expect(w.listed - base).toBe(6); // back, after seven hours: a is listed again
     w.tick(1); await poll(true);
-    expect(w.listed - base).toBe(6); // by hand
+    expect(w.listed - base).toBe(8); // by hand
     w.tick(6 * 60); await poll();
-    expect(w.listed - base).toBe(8); // six hours on
+    expect(w.listed - base).toBe(10); // six hours on
   });
 
   it("tells a service that's up but won't list its tools from one that's down", async () => {

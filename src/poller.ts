@@ -133,11 +133,12 @@ export class Poller {
           !service.fork ? undefined : forkFresh ? lastFork : probeFork(githubRepo(service.upstream)!, service.fork, this.github, at, lastFork, now),
           service.stats ? probeStats(service.stats.url, this.get, at, this.stats.get(service.name)) : undefined,
         ]);
-        // After /health, which says whether there's been a deploy since the last listing. A /health that's down
-        // says nothing: the last listing stands.
-        const deploy = health?.ok ? deployOf(health) : this.listedAt.get(service.name) ?? "";
-        const fresh = !relist && last?.ok && last.ok_at && Date.parse(at) - Date.parse(last.ok_at) < LISTING_SECONDS * 1000
-          && deploy === (this.listedAt.get(service.name) ?? "");
+        // After /health, which says whether there's been a deploy since the last listing. While /health is down,
+        // the last listing stands, however old: asking a service that's down for its tools tells nothing new.
+        const deploy = health?.ok ? deployOf(health) : "";
+        const down = !!health && !health.ok && !!last;
+        const fresh = down || (!relist && last?.ok && last.ok_at && Date.parse(at) - Date.parse(last.ok_at) < LISTING_SECONDS * 1000
+          && deploy === (this.listedAt.get(service.name) ?? ""));
         const tools = !service.mcp ? undefined : service.health && fresh ? last : await probeTools(service.mcp, this.list, at, last);
         if (tools && tools !== last) this.listedAt.set(service.name, deploy);
         if (tools) this.tools.set(service.name, tools);
