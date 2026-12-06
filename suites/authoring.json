@@ -3,7 +3,7 @@
   "portal": "https://authoring.majerus.us/mcp",
   "self": { "repo": "jmajerus/authoring-ops-mcp", "admin": "http://authoring-ops-mcp.localdomain:8000/admin" },
   "guidance": [
-    "To find a work (a book, an article, anything the owner has), start with holdings' find_work: it says what form the work is held in and which tools to call next. corpus searches and reads the e-books' text; quote holds saved quotes and cites them; terminology holds the concepts; zotero files and edits bibliographic records; iasp validates and renders a marked-up draft.",
+    "To find a work (a book, an article, anything the owner has), start with holdings' find_work: it says what form the work is held in and which tools to call next. corpus searches and reads the e-books' text; papers searches, reads, and cites the papers' PDFs and brings new papers in; quote holds saved quotes and cites them; terminology holds the concepts; zotero files and edits bibliographic records; iasp validates and renders a marked-up draft.",
     "Before writing prose for the owner (an article, a lesson, an essay), survey the library on its subject first (source-survey skill), then use the web for what it lacks. How much of the library to cite or quote is the writer's call; say what the survey found and what was used.",
     "Each server's own instructions say how to use its tools. This server says whether they're working, and holds the skills."
   ],
@@ -14,6 +14,7 @@
     { "name": "holdings-mcp", "health": "http://holdings-mcp.localdomain:8000/health", "mcp": "http://holdings-mcp.localdomain:8000/mcp", "repo": "jmajerus/holdings-mcp", "public": "https://holdings.majerus.us/", "admin": "http://holdings-mcp.localdomain:8000/admin" },
     { "name": "iasp-mcp", "health": "http://iasp-mcp.localdomain:8000/health", "mcp": "http://iasp-mcp.localdomain:8000/mcp", "repo": "jmajerus/iasp-mcp", "public": "https://iasp.majerus.us/", "admin": "http://iasp-mcp.localdomain:8000/admin" },
     { "name": "provenance-mcp", "health": "http://provenance-mcp.localdomain:8000/api/health", "mcp": "http://provenance-mcp.localdomain:8000/mcp", "repo": "jmajerus/provenance-mcp", "public": "https://provenance.majerus.us/", "admin": "http://provenance-mcp.localdomain:8000/admin" },
+    { "name": "papers-mcp", "health": "http://papers-mcp.localdomain:8000/health", "mcp": "http://papers-mcp.localdomain:8000/mcp", "repo": "jmajerus/papers-mcp", "public": "https://papers.majerus.us/", "admin": "http://papers-mcp.localdomain:8000/admin" },
     { "name": "zotero-mcp", "mcp": "http://zotero-mcp.localdomain:8000/mcp", "third_party": true, "upstream": "https://github.com/54yyyu/zotero-mcp",
       "stats": { "url": "http://holdings-mcp.localdomain:8000/api/zotero/stats", "owner": "jmajerus/holdings-mcp" },
       "fork": { "repo": "jmajerus/zotero-mcp", "branch": "lan",
