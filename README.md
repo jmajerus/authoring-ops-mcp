@@ -42,7 +42,7 @@ uses that copy instead.
 | A tool the skills call that its service no longer lists, or one they call that `tools-used.json` misses | fail / drift | the skills' `tools-used.json`, against each listing |
 | More tools across the suite than `tool_budget`, when the suite config sets one | drift | the listings |
 | A service's numbers that can't be read for five minutes | drift | its `stats` source |
-| Commits on a fork's branch that the service doesn't run yet (after an hour), or a service running a commit that isn't on its branch | drift | GitHub, against what `deploy:fork` recorded |
+| Commits on a fork's branch that the service doesn't run yet (after an hour), or a service running a commit that isn't on its branch | drift | GitHub, against the commit read from the service's server |
 
 The rest of the suite owns the facts. holdings-mcp runs the cross-service checks, because it holds the joins
 between works; terminology-mcp keeps its subscribers. This server reads both and puts them beside the health of
@@ -52,7 +52,7 @@ every service, so one answer covers the suite. A source it can't read is a findi
 
 [suites/authoring.json](suites/authoring.json) names every service, its `/health` and MCP URLs, its
 repository, its admin and public pages, a third party's project (`upstream`), and the fork it runs, if any
-(`fork`: `{ repo, branch, deploy }`, where `deploy` says how `npm run deploy:fork` reaches it), and where
+(`fork`: `{ repo, branch, installed, deploy_command }`, where `installed` says where to read the commit the server runs and `deploy_command` is what a finding tells the fork's owner to run), and where
 another service keeps its numbers (`stats`: `{ url, owner }`; zotero-mcp's are holdings-mcp's `/api/zotero/stats`); where the
 subscribers and checks are read; the routing lines in the instructions (`guidance`); the tool budget; and the skills ref a release carries. The code names none of them. `OPS_SUITE` chooses the file.
 
@@ -96,10 +96,10 @@ that commit. A service without `/health` (a third party) gets its version from w
 connects for the tool listing.
 
 For a service run from a fork, the server checks GitHub hourly: how many commits the running commit (the one
-`deploy:fork` recorded; the branch's tip until there is one) is ahead of and behind upstream's latest release and
+read from its server; the branch's tip while it can't be read) is ahead of and behind upstream's latest release and
 upstream's default branch, and how many commits on the branch aren't deployed yet. The public page, the service's
 page, and `status` show it. Being behind upstream isn't a finding, since it isn't wrong; it's there for deciding
-when to rebase before the next change. A deploy is noticed at the next poll. It needs no token (a handful of
+when to rebase before the next change. A deploy shows within ten minutes, or at once after `POST /api/poll`. It needs no token (a handful of
 requests an hour); `GITHUB_TOKEN`, if set, is sent.
 
 A finding keeps its `summary` safe for the public page and puts what the failing source said (an error, a
@@ -131,18 +131,21 @@ systemd unit itself. `AUTHORING_DEPLOY_PASSWORD` in `.env` is the `authoring` lo
 
 ### A service run from a fork
 
+zotero-mcp is someone else's project, run from a fork (`jmajerus/zotero-mcp`, branch `lan`). This server doesn't
+deploy it: the fork's own script does, from a zotero-mcp checkout (`node lan/deploy.mjs`; see the fork's
+`lan/README.md`). What this server needs is which commit is installed. Every ten minutes it reads it from the
+server, over SSH, from pip's record of the install (`direct_url.json`), the same record the fork's deploy reads.
+The service's `fork.installed` in the suite config says where: `ssh` (user@host), `venv`, `package`.
+
+The SSH key is the `ops` user's, made by `npm run deploy -- --provision`, which prints its public half
+(`ops_key=`). On the fork's LXC, add it to that login's `~/.ssh/authorized_keys`, restricted to the one command
+(`src/installed.ts`'s `installedCommand`, with each `"` written `\"`):
+
 ```
-npm run deploy:fork -- zotero-mcp            # install the tip of the fork's branch, check it, record it
-npm run deploy:fork -- zotero-mcp --commit <sha>
-npm run deploy:fork -- zotero-mcp --adopt    # install nothing; record the commit it already runs
+restrict,command="/opt/zotero-mcp/venv/bin/python -c 'import json, importlib.metadata as m; d = m.distribution(\"zotero-mcp-server\").read_text(\"direct_url.json\"); print(json.loads(d).get(\"vcs_info\", {}).get(\"commit_id\", \"\") if d else \"\")'" ssh-ed25519 AAAA… ops@authoring-ops-mcp
 ```
 
-zotero-mcp is someone else's project, run from a fork (`jmajerus/zotero-mcp`, branch `lan`). The deploy lives
-here, not in the fork, so the fork stays easy to rebase on upstream. It pip-installs the branch's tip, pinned to
-its commit, into the service's virtualenv over SSH as root (the LXC must take this machine's key), restarts the
-unit, and lists the tools: if the listing doesn't answer or drops a tool the skills call, the previous commit goes
-back. The commit is recorded in `forks.json` beside `deployed.json` on this server's LXC, which the fork check
-reads each poll. The service's `fork.deploy` in the suite config says where: `ssh`, `venv`, `package`, `unit`.
+Until the key is in place the comparisons are of the branch's tip, and after half an hour there's a finding.
 
 For the portal, the host needs its own Cloudflare Access application (self-hosted, with the same policy and
 OAuth setting as the other servers). Without one, the tunnel passes requests through with no token, the server

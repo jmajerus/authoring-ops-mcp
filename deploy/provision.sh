@@ -13,8 +13,8 @@ if ! command -v node >/dev/null || [ "$(node -p 'process.versions.node.split("."
   apt-get update -q
   apt-get install -y -q nodejs
 fi
-# No native modules here, so no build tools.
-apt-get install -y -q curl
+# No native modules here, so no build tools. ssh reads which commit a fork's server runs (src/installed.ts).
+apt-get install -y -q curl openssh-client
 
 id ops >/dev/null 2>&1 || useradd --system --home-dir /var/lib/authoring-ops-mcp --shell /usr/sbin/nologin ops
 install -d -o ops -g ops -m 0750 /var/lib/authoring-ops-mcp
@@ -30,6 +30,12 @@ OPS_PORT=8000
 OPS_POLL_SECONDS=60
 ENV
 fi
+
+# ops's own key, for reading a fork's installed commit. Its public half goes on the fork's LXC, restricted to the
+# one command that prints the commit (README: "A service run from a fork").
+install -d -o ops -g ops -m 0700 /var/lib/authoring-ops-mcp/.ssh
+[ -f /var/lib/authoring-ops-mcp/.ssh/id_ed25519 ] || runuser -u ops -- ssh-keygen -q -t ed25519 -N '' -C "ops@$(hostname)" -f /var/lib/authoring-ops-mcp/.ssh/id_ed25519
+echo "ops_key=$(cat /var/lib/authoring-ops-mcp/.ssh/id_ed25519.pub)"
 
 echo "node=$(node --version)"
 echo "provisioned=$(hostname)"

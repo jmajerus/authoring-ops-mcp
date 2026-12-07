@@ -1,10 +1,11 @@
-import type { SuiteConfig } from "./config.js";
+import type { ServiceConfig, SuiteConfig } from "./config.js";
 import { type Finding, type ServiceState, findFindings, ownToolNames, toolsTotal } from "./findings.js";
 import {
   type ChecksState, type Deployed, type FetchJson, type ListTools, type StatsState, type SubscribersState, type ToolsState,
   fetchJson, listTools, probeChecks, probeHealth, probeStats, probeSubscribers, probeTools,
 } from "./probes.js";
 import { type ForkState, type GitHubGet, type Installed, githubGet, githubRepo, probeFork } from "./github.js";
+import { type ReadInstalled, sshInstalled } from "./installed.js";
 import { type SkillSet, type SkillsVersion, describedServers, skillSummary } from "./skills.js";
 import type { Store } from "./store.js";
 import { VERSION } from "./version.js";
@@ -61,10 +62,13 @@ const deployOf = (h: { version?: string; deployed?: Deployed } | undefined) =>
 /** A fork moves when someone pushes to it or upstream releases: once an hour is plenty, and well inside GitHub's anonymous limit. */
 const FORK_SECONDS = 3600;
 
+/** How often to read the commit a fork's server runs: a deploy shows within this, or at once on a poll by hand. */
+const INSTALLED_SECONDS = 600;
+
 export interface PollerDeps {
   fetchJson?: FetchJson; listTools?: ListTools; github?: GitHubGet; clock?: () => Date; skills?: SkillSet;
-  /** What the fork deploy last installed, by service (forks.json). Read every poll: a deploy changes it. */
-  installed?: () => Record<string, Installed>;
+  /** Reads the commit a fork's server has installed (fork.installed in the config). */
+  readInstalled?: ReadInstalled;
   /** What this server's own deploy recorded (deployed.json), for its row. Read every poll: a deploy changes it. */
   deployed?: () => Deployed | undefined;
 }
@@ -80,7 +84,9 @@ export class Poller {
   private readonly get: FetchJson;
   private readonly list: ListTools;
   private readonly github: GitHubGet;
-  private readonly installed: () => Record<string, Installed>;
+  private readonly readInstalled: ReadInstalled;
+  /** Each fork's installed commit as last read (kept when a read fails), and the last read's error. */
+  private readonly installed = new Map<string, { installed?: Installed; error?: string; tried_at: string }>();
   private readonly deployed: () => Deployed | undefined;
   private readonly clock: () => Date;
   /** The skills this release carries, if any. They don't change while it runs. */
@@ -90,7 +96,7 @@ export class Poller {
     this.get = deps.fetchJson ?? fetchJson;
     this.list = deps.listTools ?? listTools;
     this.github = deps.github ?? githubGet;
-    this.installed = deps.installed ?? (() => ({}));
+    this.readInstalled = deps.readInstalled ?? sshInstalled;
     this.deployed = deps.deployed ?? (() => undefined);
     this.clock = deps.clock ?? (() => new Date());
     this.skills = deps.skills;
@@ -120,12 +126,12 @@ export class Poller {
   private async pollOnce(relist = false): Promise<Snapshot> {
     const { config } = this;
     const at = this.clock().toISOString();
-    const installed = this.installed();
     const [probed, subscribers, checks] = await Promise.all([
       Promise.all(config.services.map(async (service) => {
         const last = this.tools.get(service.name);
         const lastFork = this.forks.get(service.name);
-        const now = installed[service.name];
+        const read = await this.installedOf(service, at, relist);
+        const now = read?.installed;
         // A deploy since the last check is news now, not in up to an hour.
         const forkFresh = lastFork && lastFork.installed?.commit === now?.commit && Date.parse(at) - Date.parse(lastFork.checked_at) < FORK_SECONDS * 1000;
         const [health, fork, stats] = await Promise.all([
@@ -143,8 +149,9 @@ export class Poller {
         if (tools && tools !== last) this.listedAt.set(service.name, deploy);
         if (tools) this.tools.set(service.name, tools);
         if (fork) this.forks.set(service.name, fork);
+        const forkShown = fork && read?.error ? { ...fork, installed_error: read.error } : fork;
         if (stats) this.stats.set(service.name, stats);
-        return { service, health, tools, fork, stats };
+        return { service, health, tools, fork: forkShown, stats };
       })),
       config.subscribers ? probeSubscribers(config.subscribers.url, this.get, at) : undefined,
       config.checks ? probeChecks(config.checks.url, this.get, at) : undefined,
@@ -175,6 +182,25 @@ export class Poller {
       findings,
     };
     return this.snapshot;
+  }
+
+  /**
+   * The commit a fork's server has installed, read every INSTALLED_SECONDS (or now, on a poll by hand). A failed
+   * read keeps the last commit read, with the error; undefined for a service with nowhere to read it from.
+   */
+  private async installedOf(service: ServiceConfig, at: string, relist: boolean) {
+    const source = service.fork?.installed;
+    if (!source) return undefined;
+    const last = this.installed.get(service.name);
+    if (last && !relist && Date.parse(at) - Date.parse(last.tried_at) < INSTALLED_SECONDS * 1000) return last;
+    let next: { installed?: Installed; error?: string; tried_at: string };
+    try {
+      next = { installed: { commit: await this.readInstalled(source), read_at: at }, tried_at: at };
+    } catch (error) {
+      next = { ...(last?.installed ? { installed: last.installed } : {}), error: (error as Error).message ?? String(error), tried_at: at };
+    }
+    this.installed.set(service.name, next);
+    return next;
   }
 
   /**

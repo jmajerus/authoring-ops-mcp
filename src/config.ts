@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import { type ForkConfig, githubRepo } from "./github.js";
+import type { InstalledSource } from "./installed.js";
 
 /**
  * The suite this server watches. The code names no service: everything it probes comes from this file
@@ -19,8 +20,9 @@ export interface ServiceConfig {
   public?: string;
   /** Where a third party's project lives, for its page here. */
   upstream?: string;
-  /** The fork the service runs, when it isn't upstream's own release: checked hourly against upstream. */
-  fork?: ForkConfig;
+  /** The fork the service runs, when it isn't upstream's own release: checked hourly against upstream. `installed`
+   *  says where to read the commit the server runs; `deploy_command` is what a finding tells the fork's owner to run. */
+  fork?: ForkConfig & { installed?: InstalledSource; deploy_command?: string };
   /** Numbers about what the service serves, kept by another service (GET → { libraries: [...] }, as holdings-mcp's /api/zotero/stats). */
   stats?: { url: string; owner: string };
   third_party: boolean;
@@ -81,6 +83,16 @@ export function parseConfig(raw: unknown): SuiteConfig {
       if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) throw new Error(`${name}.fork.repo must be owner/name, not ${JSON.stringify(repo)}.`);
       if (!githubRepo(service.upstream)) throw new Error(`${name}.fork needs upstream to be a github.com project URL, to compare against.`);
       service.fork = { repo, branch: text(s.fork.branch, `${name}.fork.branch`) };
+      if (s.fork.deploy !== undefined) throw new Error(`${name}.fork.deploy is gone: this server no longer deploys forks. Give fork.installed (where to read the commit) and fork.deploy_command instead.`);
+      if (s.fork.installed !== undefined) {
+        const i = s.fork.installed;
+        if (!isObject(i)) throw new Error(`${name}.fork.installed must be { ssh, venv, package }.`);
+        const ssh = text(i.ssh, `${name}.fork.installed.ssh`), venv = text(i.venv, `${name}.fork.installed.venv`), pkg = text(i.package, `${name}.fork.installed.package`);
+        if (!/^[\w.-]+@[\w.-]+$/.test(ssh)) throw new Error(`${name}.fork.installed.ssh must be user@host.`);
+        if (!/^\/[\w./-]+$/.test(venv) || !/^[\w.-]+$/.test(pkg)) throw new Error(`${name}.fork.installed has a venv or package that isn't a plain path or name.`);
+        service.fork.installed = { ssh, venv, package: pkg };
+      }
+      if (s.fork.deploy_command !== undefined) service.fork.deploy_command = text(s.fork.deploy_command, `${name}.fork.deploy_command`);
     }
     if (s.stats !== undefined) {
       if (!isObject(s.stats)) throw new Error(`${name}.stats must be { url, owner }.`);

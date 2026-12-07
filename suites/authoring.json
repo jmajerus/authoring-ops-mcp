@@ -17,8 +17,8 @@
     { "name": "papers-mcp", "health": "http://papers-mcp.localdomain:8000/health", "mcp": "http://papers-mcp.localdomain:8000/mcp", "repo": "jmajerus/papers-mcp", "public": "https://papers.majerus.us/", "admin": "http://papers-mcp.localdomain:8000/admin" },
     { "name": "zotero-mcp", "mcp": "http://zotero-mcp.localdomain:8000/mcp", "third_party": true, "upstream": "https://github.com/54yyyu/zotero-mcp",
       "stats": { "url": "http://holdings-mcp.localdomain:8000/api/zotero/stats", "owner": "jmajerus/holdings-mcp" },
-      "fork": { "repo": "jmajerus/zotero-mcp", "branch": "lan",
-      "deploy": { "ssh": "root@zotero-mcp.localdomain", "venv": "/opt/zotero-mcp/venv", "package": "zotero-mcp-server", "unit": "zotero-mcp.service" } } }
+      "fork": { "repo": "jmajerus/zotero-mcp", "branch": "lan", "deploy_command": "node lan/deploy.mjs",
+      "installed": { "ssh": "authoring@zotero-mcp.localdomain", "venv": "/opt/zotero-mcp/venv", "package": "zotero-mcp-server" } } }
   ],
   "subscribers": {
     "url": "http://terminology-mcp.localdomain:8000/api/subscribers",

@@ -202,12 +202,13 @@ function forkSection(f: ForkState, running: string | undefined, now: number): st
     running ? `<li>The server reports version ${esc(running)}.</li>` : "",
   ].filter(Boolean).join("\n");
   const runs = commit
-    ? `Runs ${link(gh(f.repo, `/commit/${commit}`), commit.slice(0, 7))}${f.installed?.at ? `, deployed ${time(f.installed.at, now)} ago,` : ""} from ${link(gh(f.repo, `/tree/${encodeURIComponent(f.branch)}`), `${f.repo} ${f.branch}`)}`
-    : `Runs ${link(gh(f.repo, `/tree/${encodeURIComponent(f.branch)}`), `${f.repo} ${f.branch}`)} <span class="s">(no deploy recorded: the comparisons are of the branch's tip)</span>`;
+    ? `Runs ${link(gh(f.repo, `/commit/${commit}`), commit.slice(0, 7))} from ${link(gh(f.repo, `/tree/${encodeURIComponent(f.branch)}`), `${f.repo} ${f.branch}`)}`
+    : `Runs ${link(gh(f.repo, `/tree/${encodeURIComponent(f.branch)}`), `${f.repo} ${f.branch}`)} <span class="s">(its commit can't be read from the server: the comparisons are of the branch's tip)</span>`;
+  const read = commit ? ` The commit was read from the server ${time(f.installed!.read_at, now)} ago${f.installed_error ? "; the last try to read it failed" : ""}.` : "";
   return `<h2>Source</h2>
 <p>${runs}, a fork of ${link(gh(f.upstream), f.upstream)}.</p>
 ${lines ? `<ul>${lines}</ul>` : ""}
-<p class="s">Checked against GitHub ${time(f.checked_at, now)} ago, hourly.${f.ok ? "" : ` That check didn't answer${lines ? "; these are from the last one that did" : ""}.`}</p>`;
+<p class="s">Checked against GitHub ${time(f.checked_at, now)} ago, hourly.${f.ok ? "" : ` That check didn't answer${lines ? "; these are from the last one that did" : ""}.`}${read}</p>`;
 }
 
 /** Where this server serves a service's own page: for one with no public page of its own, a third party's say. */

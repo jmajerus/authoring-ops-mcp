@@ -36,8 +36,3 @@ const decode = (script) => `"$(printf %s '${Buffer.from(script).toString("base64
 export function runAsRoot(host, password, script) {
   return run(host, [], `sudo -S -p '' bash -c ${decode(script)}`, `${password}\n`, sshEnv());
 }
-
-/** Runs a bash script on a host that takes this machine's key as root (no password, no prompt). */
-export function runAsRootByKey(host, script) {
-  return run(host, ["-o", "BatchMode=yes"], `bash -c ${decode(script)}`, "", process.env);
-}
