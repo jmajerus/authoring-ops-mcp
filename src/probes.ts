@@ -57,6 +57,9 @@ export interface SubscribersState { ok: boolean; error?: string; head?: number; 
 export interface Check {
   name: string; result: "ok" | "drift" | "fail" | "skipped"; count: number; fix: string;
   first_seen?: string;
+  /** Items open on the worklist (they need a person and aren't dismissed), by the service whose data the fix
+   *  changes. Absent from a feed that doesn't say; then the check is one finding, credited by its fix text. */
+  waiting?: Record<string, number>;
 }
 export interface ChecksState { ok: boolean; error?: string; items: Check[]; checked_at: string }
 
@@ -166,6 +169,8 @@ export async function probeChecks(url: string, get: FetchJson, at: string): Prom
       count: typeof c.count === "number" ? c.count : 0,
       fix: str(c.fix) ?? "",
       ...(str(c.first_seen) ? { first_seen: str(c.first_seen) } : {}),
+      ...(isObject(c.waiting) ? { waiting: Object.fromEntries((Object.entries(c.waiting) as [string, unknown][])
+        .filter((e): e is [string, number] => /^[\w.-]+$/.test(e[0]) && typeof e[1] === "number" && Number.isInteger(e[1]) && e[1] > 0)) } : {}),
     }));
     return { ok: true, items, checked_at: at };
   } catch (error) {

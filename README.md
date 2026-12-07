@@ -38,7 +38,7 @@ uses that copy instead.
 | A service that says it can't reach one of its dependencies | fail | its `/health` |
 | A deploy from a branch other than main, or from a checkout with uncommitted changes | drift | its `/health` (`deployed`) |
 | A terminology subscriber that is blocked, behind for too long, or gone quiet | fail / drift | terminology-mcp's subscriber registry |
-| A cross-service check that isn't passing, one line each, linked to the worklist | as the check says | holdings-mcp's `/api/checks` |
+| A cross-service check with items waiting on the worklist: one line for each service whose data the fix changes, counting its items and linked to the worklist of just those (`?owner=`). From a feed without per-owner counts, one line a check, credited to the first service its fix names | as the check says | holdings-mcp's `/api/checks` |
 | A tool the skills call that its service no longer lists, or one they call that `tools-used.json` misses | fail / drift | the skills' `tools-used.json`, against each listing |
 | More tools across the suite than `tool_budget`, when the suite config sets one | drift | the listings |
 | A service's numbers that can't be read for five minutes | drift | its `stats` source |

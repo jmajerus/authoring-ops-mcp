@@ -99,10 +99,10 @@ function servicesTable(s: Snapshot, now: number, admin: boolean, lan: boolean): 
     // findings, or the service's admin page; findings bound for different pages get a count each.
     const mine = owned.get(v.name) ?? [];
     let needs = "";
-    if (mine.length && !(admin || lan)) needs = attention(mine.length);
+    if (mine.length && !(admin || lan)) needs = attention(mine.reduce((n, f) => n + (f.items ?? 1), 0));
     else if (mine.length) {
       const to = new Map<string, number>();
-      for (const f of mine) { const href = f.link ?? v.admin ?? ""; to.set(href, (to.get(href) ?? 0) + 1); }
+      for (const f of mine) { const href = f.link ?? v.admin ?? ""; to.set(href, (to.get(href) ?? 0) + (f.items ?? 1)); }
       needs = [...to].map(([href, n]) => (/^https?:\/\//.test(href) ? `<a href="${esc(href)}">${attention(n)}</a>` : attention(n))).join(" ");
     }
     return `<tr><td>${name}</td><td>${pill(v.up ? "up" : "down", v.up ? "up" : "down")} <span class="s">${time(v.since, now)}</span></td>

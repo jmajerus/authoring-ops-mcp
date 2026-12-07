@@ -240,6 +240,29 @@ describe("polling", () => {
     expect(JSON.stringify(s.findings)).not.toContain("x is waiting"); // the examples stay on the worklist
   });
 
+  it("splits a check by who each waiting item belongs to, counts items, and links each owner's own worklist", async () => {
+    const { w, poller } = world();
+    w.checks = { checks: [
+      // The fix text names a-mcp first, but the one item waiting is b-mcp's.
+      { name: "items-exist", result: "fail", count: 1, fix: "a-mcp for a book, b-mcp for quotes", first_seen: "2026-11-09T00:00:00Z",
+        examples: [{ ref: "quote:545", owner: "b-mcp", waiting: true }], owners: { "b-mcp": 1 }, waiting: { "b-mcp": 1 } },
+      { name: "missed", result: "drift", count: 3, fix: "a person, on a-mcp's page", owners: { "a-mcp": 3 }, waiting: { "a-mcp": 2, "bad owner": 1, "b-mcp": 0 } },
+      // Everything dismissed or within its allowance: nothing for anyone to do.
+      { name: "quiet", result: "drift", count: 1, fix: "a-mcp", owners: { "a-mcp": 1 }, waiting: {} },
+    ] };
+    const s = await poller.poll();
+    expect(s.findings.filter((f) => f.id.startsWith("cross-service:"))).toMatchObject([
+      { id: "cross-service:items-exist:b-mcp", severity: "fail", fix: "b-mcp", items: 1, summary: "items-exist: 1 waiting for b-mcp.", link: "http://h/worklist?owner=b-mcp" },
+      { id: "cross-service:missed:a-mcp", severity: "drift", fix: "a-mcp", items: 2, summary: "missed: 2 waiting for a-mcp.", link: "http://h/worklist?owner=a-mcp" },
+    ]);
+    expect(ids(s)).not.toContain("cross-service:quiet");
+
+    const lan = dashboardPage(s, "test", { lan: true, now: w.now.getTime() });
+    expect(lan).toContain(`<a href="http://h/worklist?owner=a-mcp"><span class="pill stale"><span class="dot"></span>2 need attention</span></a>`);
+    expect(lan).toContain(`<a href="http://h/worklist?owner=b-mcp"><span class="pill stale"><span class="dot"></span>1 needs attention</span></a>`);
+    expect(dashboardPage(s, "test", { now: w.now.getTime() })).toContain("2 need attention</span>");
+  });
+
   it("lists itself as a service when the config names it, with its own deploy, tools, and findings", async () => {
     const withSelf = parseConfig({ ...JSON.parse(JSON.stringify(config)), self: { repo: "me/ops", admin: "http://ops.local/admin" } });
     const deployed = { branch: "fix", commit: "0123abc", at: "2026-11-16T10:00:00Z", dirty: true };

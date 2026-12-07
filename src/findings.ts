@@ -35,6 +35,8 @@ export interface Finding {
   detail?: string;
   /** Where the detail is, when another service keeps it. */
   link?: string;
+  /** How many items it stands for, when more than one (a check's items waiting for one owner). */
+  items?: number;
   first_seen: string;
 }
 
@@ -123,6 +125,19 @@ export function findFindings(
     if (!checks.ok) found.push({ id: "source:checks", severity: "fail", fix: config.checks.owner, summary: "The cross-service checks can't be read.", detail: checks.error, after_minutes: 5 });
     for (const c of checks.items) {
       if (c.result !== "fail" && c.result !== "drift") continue;
+      if (c.waiting) {
+        // A finding for each owner with items waiting, linked to the worklist of just theirs. Nothing waiting
+        // (dismissed, or drift still within its allowance) is nothing for anyone to do.
+        for (const [owner, n] of Object.entries(c.waiting)) {
+          let link: string | undefined;
+          if (config.checks.worklist) { const u = new URL(config.checks.worklist); u.searchParams.set("owner", owner); link = u.href; }
+          found.push({
+            id: `cross-service:${c.name}:${owner}`, severity: c.result, fix: owner, first_seen: c.first_seen, items: n,
+            summary: `${c.name}: ${n} waiting for ${owner}.`, ...(link ? { link } : {}),
+          });
+        }
+        continue;
+      }
       found.push({
         id: `cross-service:${c.name}`, severity: c.result, fix: c.fix || config.checks.owner, first_seen: c.first_seen,
         // One line a check: the examples, and dismissing one, stay with the service that keeps them.
