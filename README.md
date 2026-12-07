@@ -123,6 +123,7 @@ Needs Node 22 and a place on the LAN. No settings are required; [.env.example](.
 npm run deploy -- --provision   # once, after the container exists: Node, the ops user, directories
 npm run deploy -- --env         # ACCESS_TEAM_DOMAIN and OPS_POLL_SECONDS from .env
 npm run deploy                  # build, test, carry the skills, install, restart, health-check
+npm run deploy -- --authorize zotero-mcp   # once: let this server read which commit zotero-mcp runs
 ```
 
 On holdings-mcp's pattern, to `authoring-ops-mcp.localdomain`: a release directory per deploy, rollback on a
@@ -140,8 +141,16 @@ The service's `fork.installed` in the suite config says where: `ssh` (user@host)
 `/etc/ssh/ssh_host_ed25519_key.pub` on the host): a host answering with any other key isn't asked. The commit last
 read is kept in the state file, so a restart while the server can't be read still knows it.
 
-The SSH key is the `ops` user's, made by `npm run deploy -- --provision`, which prints its public half
-(`ops_key=`). On the fork's LXC, add it to that login's `~/.ssh/authorized_keys`, restricted to the one command
+The SSH key is the `ops` user's, made by `npm run deploy -- --provision`. After a deploy,
+
+```
+npm run deploy -- --authorize zotero-mcp
+```
+
+puts it on the login `fork.installed` names (provisioning first if ops has no key yet), restricted to the one
+command that prints the commit, replacing any line that already holds that key; then it reads the commit once
+as ops, from the deployed release, to show it works. It logs in to the fork's LXC with this machine's key (or
+the `authoring` password) and the pinned host key. Running it again changes nothing. The line it writes
 (`src/installed.ts`'s `installedCommand`, with each `"` written `\"`):
 
 ```

@@ -8,7 +8,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { runAsRoot as runAs, shellQuote, sshEnv, sshOptions } from "./remote.mjs";
+import { runAsRoot as runAs, runPinned, shellQuote, sshEnv, sshOptions } from "./remote.mjs";
 import { vendorSkills } from "./vendor-skills.mjs";
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -16,7 +16,7 @@ const NAME = "authoring-ops-mcp";
 const HOST = process.env.OPS_DEPLOY_HOST ?? `authoring@${NAME}.localdomain`;
 const ENV_NAMES = ["ACCESS_TEAM_DOMAIN", "OPS_POLL_SECONDS"];
 
-const USAGE = `Usage: npm run deploy -- [--provision | --env] [--skip-tests]
+const USAGE = `Usage: npm run deploy -- [--provision | --env | --authorize <service>] [--skip-tests]
 
   (no flag)        build, test, install this checkout as a new release, restart, health-check, roll
                    back on failure, and record the branch and commit in /var/lib/${NAME}/deployed.json
@@ -26,6 +26,11 @@ const USAGE = `Usage: npm run deploy -- [--provision | --env] [--skip-tests]
   --env            copy the server's settings from .env into its /etc/${NAME}/env (mode 0640) and
                    restart: ${ENV_NAMES.join(", ")}.
                    Only those set in .env are replaced; the server's others are left as they are
+  --authorize <service>
+                   let this server read which commit a fork's server runs: put the ops user's key (made by
+                   --provision, run first if there's none) on the login the suite config's fork.installed
+                   names, restricted to the one command that prints the commit, then read it once from
+                   the deployed release as ops. Running it again changes nothing
   --skip-tests     deploy without running the test suite first
 
 Needs AUTHORING_DEPLOY_PASSWORD in .env.`;
@@ -46,6 +51,53 @@ curl -sf -o /dev/null "http://127.0.0.1:$OPS_PORT/health"`;
 async function provision() {
   await runAsRoot(fs.readFileSync(path.join(root, "deploy", "provision.sh"), "utf8"));
   console.log("\nProvisioned. Next: npm run deploy -- --env, then npm run deploy");
+}
+
+const OPS_KEY = `/var/lib/${NAME}/.ssh/id_ed25519.pub`;
+
+/**
+ * Authorizes the ops user's key on a fork's server for the one command that prints the installed commit
+ * (src/installed.ts), replacing any line that already holds that key, then reads the commit as ops to show it works.
+ */
+async function authorize(name) {
+  execFileSync("npm", ["run", "build"], { cwd: root, stdio: "inherit" });
+  const { loadConfig } = await import(path.join(root, "dist", "config.js"));
+  const { installedCommand } = await import(path.join(root, "dist", "installed.js"));
+  const service = loadConfig({ OPS_SUITE: process.env.OPS_SUITE ?? path.join(root, "suites", "authoring.json") }).services.find((s) => s.name === name);
+  const source = service?.fork?.installed;
+  if (!source) throw new Error(`${name} has no fork.installed in the suite config: there is nothing to authorize.`);
+
+  const keyOf = (out) => out.split("\n").map((l) => l.trim()).find((l) => /^ssh-ed25519 [A-Za-z0-9+/]+=* /.test(l));
+  let key = keyOf(await runAsRoot(`cat ${OPS_KEY} 2>/dev/null || true`));
+  if (!key) {
+    console.log("The ops user has no key yet: provisioning first.");
+    await provision();
+    key = keyOf(await runAsRoot(`cat ${OPS_KEY}`));
+  }
+  if (!key) throw new Error(`No ops key at ${OPS_KEY} on ${HOST}.`);
+
+  const line = `restrict,command="${installedCommand(source).replace(/\\/g, "\\\\").replace(/"/g, '\\"')}" ${key}`;
+  const body = key.split(" ")[1];
+  console.log(`Authorizing ops's key on ${source.ssh}.`);
+  await runPinned(source.ssh, source.host_key, `
+set -euo pipefail
+umask 077
+mkdir -p ~/.ssh
+f=~/.ssh/authorized_keys
+touch "$f"
+line=$(printf %s ${shellQuote(Buffer.from(line).toString("base64"))} | base64 -d)
+if grep -qxF "$line" "$f"; then echo "already authorized"; exit 0; fi
+grep -vF ${shellQuote(body)} "$f" > "$f.new" || true
+printf '%s\n' "$line" >> "$f.new"
+chmod 0600 "$f.new" && mv "$f.new" "$f"
+echo "authorized"`);
+
+  // The real path: ops, its key, the pinned host key, the deployed release's code.
+  const json = Buffer.from(JSON.stringify(source)).toString("base64");
+  const out = await runAsRoot(`cd /tmp && runuser -u ops -- node -e 'import("/opt/${NAME}/current/dist/installed.js").then((m) => m.sshInstalled(JSON.parse(Buffer.from(process.argv[1], "base64")))).then((c) => console.log("ops reads " + c), (e) => { console.log("ops cannot read it: " + e.message); process.exit(1); })' ${json}`)
+    .catch(() => { throw new Error(`The key is on ${source.ssh}, but ops can't read the commit yet. Is this checkout deployed (npm run deploy)?`); });
+  if (!/ops reads [0-9a-f]{40}/.test(out)) throw new Error("ops didn't read a commit.");
+  console.log(`Done: the server reads ${name}'s commit at its next read (within ten minutes), or now with POST /api/poll.`);
 }
 
 /** Sets the server's settings from this machine's .env, so nothing passes through a chat or a command line. */
@@ -135,12 +187,16 @@ async function writeDeployed(record) {
 
 async function main(argv) {
   if (argv.includes("--help") || argv.includes("-h")) return console.log(USAGE);
-  const known = new Set(["--provision", "--env", "--skip-tests"]);
-  const unknown = argv.find((a) => !known.has(a));
+  const known = new Set(["--provision", "--env", "--skip-tests", "--authorize"]);
+  const at = argv.indexOf("--authorize");
+  const target = at >= 0 ? argv[at + 1] : undefined;
+  if (at >= 0 && (!target || target.startsWith("-"))) throw new Error(`--authorize needs a service name.\n\n${USAGE}`);
+  const unknown = argv.find((a, i) => !known.has(a) && !(at >= 0 && i === at + 1));
   if (unknown) throw new Error(`Unknown argument ${unknown}.\n\n${USAGE}`);
   if (!password) throw new Error(`AUTHORING_DEPLOY_PASSWORD is not set.\n\n${USAGE}`);
   if (argv.includes("--provision")) return provision();
   if (argv.includes("--env")) return pushEnv();
+  if (target) return authorize(target);
   return deploy({ skipTests: argv.includes("--skip-tests") });
 }
 
