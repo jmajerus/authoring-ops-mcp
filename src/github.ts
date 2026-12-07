@@ -13,8 +13,9 @@ export interface ForkConfig {
 
 export interface Comparison { ahead: number; behind: number }
 
-/** The commit the service has installed, as read from the server (installed.ts), and when it was last read. */
-export interface Installed { commit: string; read_at: string }
+/** The commit the service has installed, as read from the server (installed.ts): when it was installed, if the
+ *  server said, and when it was last read. */
+export interface Installed { commit: string; installed_at?: string; read_at: string }
 
 export interface ForkState {
   ok: boolean;

@@ -11,7 +11,7 @@ import { ago, dashboardPage, servicePage } from "../src/dashboard.js";
 import { VERSION } from "../src/version.js";
 import { instructions, statusOf } from "../src/mcp.js";
 import { Poller } from "../src/poller.js";
-import type { ReadInstalled } from "../src/installed.js";
+import { type ReadInstalled, parseInstalled } from "../src/installed.js";
 import { readHealth } from "../src/probes.js";
 import { serveHttp } from "../src/server.js";
 import { type SkillSet, describedServers, loadSkills, readSkillFile, skillSummary } from "../src/skills.js";
@@ -553,7 +553,7 @@ describe("the server", () => {
     const sha = "cb7d56d6eb31a5c3ddc73b6ca8068774d7cd1a1c";
     const withInstalled = parseConfig({ ...JSON.parse(JSON.stringify(config)), services: [config.services[0],
       { ...JSON.parse(JSON.stringify(config.services[1])), fork: { repo: "me/b", branch: "lan", deploy_command: "node lan/deploy.mjs", installed: { ssh: "u@b", host_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIE1AT7hx60V", venv: "/opt/b/venv", package: "b-server" } } }] });
-    let answer: string | Error = new Error("ssh u@b: Permission denied (publickey).");
+    let answer: { commit: string; installed_at?: string } | Error = new Error("ssh u@b: Permission denied (publickey).");
     let reads = 0;
     const { w, poller } = world(undefined, async (source) => {
       reads++;
@@ -572,7 +572,7 @@ describe("the server", () => {
     expect(fork()).toMatchObject({ release: { behind: 40 }, installed_error: "ssh u@b: Permission denied (publickey)." });
     expect(fork().installed).toBeUndefined();
     w.tick(31);
-    answer = sha;
+    answer = { commit: sha, installed_at: "2026-11-16T10:00:00.000Z" };
     await poller.poll(); // 31 minutes since the last read, so it is read again
     expect(reads).toBe(2);
     expect(fork()).toMatchObject({ ok: true, installed: { commit: sha }, release: { behind: 41 }, undeployed: { ahead: 2, behind: 0 } });
@@ -591,14 +591,16 @@ describe("the server", () => {
     await poller.poll();
     expect(fork()).toMatchObject({ installed: { commit: sha }, installed_error: "ssh u@b: Connection timed out", undeployed: { ahead: 2 } });
     w.tick(61);
-    answer = sha;
+    answer = { commit: sha, installed_at: "2026-11-16T10:00:00.000Z" };
     await poller.poll();
     expect(poller.snapshot!.findings.find((f) => f.id === "fork-undeployed:b-mcp")).toMatchObject({
       severity: "drift", fix: "me/b: node lan/deploy.mjs", summary: "me/b's lan has 2 commits that b-mcp doesn't run yet.",
     });
 
     const page = servicePage(poller.snapshot!, "b-mcp", [], w.now.getTime())!;
-    for (const shown of [`Runs <a href="https://github.com/me/b/commit/${sha}">cb7d56d</a> from`, `<a href="https://github.com/me/b/compare/${sha}...lan">2 commits on lan not deployed yet</a>`,
+    const home = dashboardPage(poller.snapshot!, "test", { now: w.now.getTime() });
+    expect(home).toContain("<td><code>cb7d56d</code></td><td><span title=\"2026-11-16T10:00:00.000Z\">");
+    for (const shown of [`Runs <a href="https://github.com/me/b/commit/${sha}">cb7d56d</a>, installed `, `<a href="https://github.com/me/b/compare/${sha}...lan">2 commits on lan not deployed yet</a>`,
       `<a href="https://github.com/up/b/compare/main...${sha}">`, "The commit was read from the server"]) expect(page).toContain(shown);
     expect(page).not.toContain("u@b");
   });
@@ -618,13 +620,21 @@ describe("the server", () => {
     expect(page).not.toContain("Permission denied");
   });
 
+  it("reads the commit and its install time from what the server prints", () => {
+    const sha = "cb7d56d6eb31a5c3ddc73b6ca8068774d7cd1a1c";
+    expect(parseInstalled(`${sha} 1796601046\n`)).toEqual({ commit: sha, installed_at: "2026-12-06T23:50:46.000Z" });
+    expect(parseInstalled(sha)).toEqual({ commit: sha });
+    expect(parseInstalled(" 1796601046")).toBeUndefined();
+    expect(parseInstalled("Traceback (most recent call last):")).toBeUndefined();
+  });
+
   it("keeps the commit last read across a restart, while the server can't be read", async () => {
     const sha = "cb7d56d6eb31a5c3ddc73b6ca8068774d7cd1a1c";
     const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "ops-state-")), "state.json");
     const suite = parseConfig({ ...JSON.parse(JSON.stringify(config)), services: [config.services[0],
       { ...JSON.parse(JSON.stringify(config.services[1])), fork: { repo: "me/b", branch: "lan", installed: { ssh: "u@b", host_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIE1AT7hx60V", venv: "/opt/b/venv", package: "b-server" } } }] });
     const github = async () => ({ default_branch: "main", ahead_by: 0, behind_by: 0 });
-    const before = new Poller(suite, new Store(file), { github, fetchJson: async () => ({}), listTools: async () => [], readInstalled: async () => sha });
+    const before = new Poller(suite, new Store(file), { github, fetchJson: async () => ({}), listTools: async () => [], readInstalled: async () => ({ commit: sha }) });
     await before.poll();
     const after = new Poller(suite, new Store(file), { github, fetchJson: async () => ({}), listTools: async () => [], readInstalled: async () => { throw new Error("ssh u@b: Connection refused"); } });
     await after.poll();

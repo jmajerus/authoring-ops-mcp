@@ -80,7 +80,9 @@ function servicesTable(s: Snapshot, now: number, admin: boolean, lan: boolean): 
     if (owner) owned.set(owner, [...(owned.get(owner) ?? []), f]);
   }
   const rows = s.services.map((v) => {
-    const d = v.health?.deployed;
+    // A fork's server has no /health: its commit and install time are the ones read from the server.
+    const installed = v.fork?.installed;
+    const d = v.health?.deployed ?? (installed ? { commit: installed.commit, at: installed.installed_at } : undefined);
     const notes = [
       d?.branch && d.branch !== "main" ? pill("stale", d.branch) : "",
       d?.dirty ? pill("stale", "uncommitted changes") : "",
@@ -90,7 +92,7 @@ function servicesTable(s: Snapshot, now: number, admin: boolean, lan: boolean): 
       admin && !v.up ? `<span class="s">${esc(v.health?.error ?? v.tools?.error)}</span>` : "",
     ].filter(Boolean).join(" ");
     // The public page links each service's own public page; the admin page links the code.
-    const repo = admin && v.repo ? `https://github.com/${v.repo}` : undefined;
+    const repo = admin && (v.repo ?? v.fork?.repo) ? `https://github.com/${v.repo ?? v.fork!.repo}` : undefined;
     const commit = d?.commit ? link(repo && `${repo}/commit/${d.commit}`, d.commit.slice(0, 7)) : "";
     const name = admin ? link(repo, v.name) : v.public ? link(v.public, v.name) : `<a href="${esc(servicePath(v.name))}">${esc(v.name)}</a>`;
     // The count for anyone. On the LAN it opens the page that lists them: the worklist that keeps a check's
@@ -202,7 +204,7 @@ function forkSection(f: ForkState, running: string | undefined, now: number): st
     running ? `<li>The server reports version ${esc(running)}.</li>` : "",
   ].filter(Boolean).join("\n");
   const runs = commit
-    ? `Runs ${link(gh(f.repo, `/commit/${commit}`), commit.slice(0, 7))} from ${link(gh(f.repo, `/tree/${encodeURIComponent(f.branch)}`), `${f.repo} ${f.branch}`)}`
+    ? `Runs ${link(gh(f.repo, `/commit/${commit}`), commit.slice(0, 7))}${f.installed?.installed_at ? `, installed ${time(f.installed.installed_at, now)} ago,` : ""} from ${link(gh(f.repo, `/tree/${encodeURIComponent(f.branch)}`), `${f.repo} ${f.branch}`)}`
     : `Runs ${link(gh(f.repo, `/tree/${encodeURIComponent(f.branch)}`), `${f.repo} ${f.branch}`)} <span class="s">(its commit can't be read from the server: the comparisons are of the branch's tip)</span>`;
   const read = commit ? ` The commit was read from the server ${time(f.installed!.read_at, now)} ago${f.installed_error ? "; the last try to read it failed" : ""}.` : "";
   return `<h2>Source</h2>

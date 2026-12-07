@@ -14,14 +14,26 @@ import path from "node:path";
  *  other key isn't asked), the virtualenv, and the pip package. */
 export interface InstalledSource { ssh: string; host_key: string; venv: string; package: string }
 
-/** Prints the installed commit, or nothing when pip recorded none. Kept to double quotes inside, so it can also
- *  be the forced command on the key's authorized_keys line (with each " written \"). */
+/** Prints the installed commit (empty when pip recorded none) and when it was installed (direct_url.json's mtime, in
+ *  Unix seconds: pip writes it at each install). Kept to double quotes inside, so it can also be the forced command
+ *  on the key's authorized_keys line (with each " written \"). */
 export const installedCommand = (s: InstalledSource) =>
-  `${s.venv}/bin/python -c 'import json, importlib.metadata as m; d = m.distribution("${s.package}").read_text("direct_url.json"); `
-  + `print(json.loads(d).get("vcs_info", {}).get("commit_id", "") if d else "")'`;
+  `${s.venv}/bin/python -c 'import json, os, importlib.metadata as m; d = m.distribution("${s.package}"); t = d.read_text("direct_url.json"); `
+  + `f = [p for p in (d.files or []) if p.name == "direct_url.json"]; `
+  + `print(json.loads(t).get("vcs_info", {}).get("commit_id", "") if t else "", int(os.path.getmtime(f[0].locate())) if f else "")'`;
+
+/** What a read found: the commit, and when it was installed, if the server said. */
+export interface InstalledRead { commit: string; installed_at?: string }
 
 /** Resolves with the commit; rejects when it can't be read or pip recorded none. */
-export type ReadInstalled = (source: InstalledSource) => Promise<string>;
+export type ReadInstalled = (source: InstalledSource) => Promise<InstalledRead>;
+
+/** The command's answer: "<commit> <seconds>", or the commit alone from an older authorized_keys line. */
+export function parseInstalled(out: string): InstalledRead | undefined {
+  const [commit, seconds] = out.trim().split(/\s+/);
+  if (!commit || !/^[0-9a-f]{40}$/.test(commit)) return undefined;
+  return { commit, ...(seconds && /^\d{9,11}$/.test(seconds) ? { installed_at: new Date(Number(seconds) * 1000).toISOString() } : {}) };
+}
 
 /**
  * Over SSH with the key of the user this server runs as (ops, its key in ~/.ssh, made by deploy/provision.sh).
@@ -35,8 +47,9 @@ export const sshInstalled: ReadInstalled = (s) => new Promise((resolve, reject) 
   const options = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "StrictHostKeyChecking=yes", "-o", `UserKnownHostsFile=${knownHosts}`, "-o", "GlobalKnownHostsFile=/dev/null"];
   execFile("ssh", [...options, s.ssh, installedCommand(s)], { timeout: 15_000 }, (error, stdout, stderr) => {
     if (error) return reject(new Error(`ssh ${s.ssh}: ${(stderr.trim().split("\n").pop() || error.message).slice(0, 300)}`));
-    const commit = stdout.trim();
-    if (!/^[0-9a-f]{40}$/.test(commit)) return reject(new Error(commit ? `${s.ssh} answered ${JSON.stringify(commit.slice(0, 80))}, not a commit` : `pip records no commit for ${s.package} on ${s.ssh}`));
-    resolve(commit);
+    const read = parseInstalled(stdout);
+    const said = stdout.trim();
+    if (!read) return reject(new Error(said ? `${s.ssh} answered ${JSON.stringify(said.slice(0, 80))}, not a commit` : `pip records no commit for ${s.package} on ${s.ssh}`));
+    resolve(read);
   });
 });

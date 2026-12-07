@@ -196,7 +196,7 @@ export class Poller {
     if (last && !relist && Date.parse(at) - Date.parse(last.tried_at) < INSTALLED_SECONDS * 1000) return last;
     let next: { installed?: Installed; error?: string; tried_at: string };
     try {
-      const installed = { commit: await this.readInstalled(source), read_at: at };
+      const installed = { ...await this.readInstalled(source), read_at: at };
       this.store.installed(service.name, installed);
       next = { installed, tried_at: at };
     } catch (error) {

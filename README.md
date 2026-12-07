@@ -154,7 +154,7 @@ the `authoring` password) and the pinned host key. Running it again changes noth
 (`src/installed.ts`'s `installedCommand`, with each `"` written `\"`):
 
 ```
-restrict,command="/opt/zotero-mcp/venv/bin/python -c 'import json, importlib.metadata as m; d = m.distribution(\"zotero-mcp-server\").read_text(\"direct_url.json\"); print(json.loads(d).get(\"vcs_info\", {}).get(\"commit_id\", \"\") if d else \"\")'" ssh-ed25519 AAAA… ops@authoring-ops-mcp
+restrict,command="/opt/zotero-mcp/venv/bin/python -c 'import json, os, importlib.metadata as m; d = m.distribution(\"zotero-mcp-server\"); t = d.read_text(\"direct_url.json\"); f = [p for p in (d.files or []) if p.name == \"direct_url.json\"]; print(json.loads(t).get(\"vcs_info\", {}).get(\"commit_id\", \"\") if t else \"\", int(os.path.getmtime(f[0].locate())) if f else \"\")'" ssh-ed25519 AAAA… ops@authoring-ops-mcp
 ```
 
 Until the key is in place the comparisons are of the branch's tip, and after half an hour there's a finding.
