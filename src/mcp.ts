@@ -39,7 +39,7 @@ export function statusOf(s: Snapshot) {
       })) } : {}),
       ...(v.fork ? { fork: {
         repo: v.fork.repo, branch: v.fork.branch, upstream: v.fork.upstream, checked_at: v.fork.checked_at,
-        ...(v.fork.installed ? { installed: v.fork.installed } : {}), ...(v.fork.undeployed ? { undeployed: v.fork.undeployed } : {}),
+        ...(v.fork.installed ? { installed: v.fork.installed } : {}), ...(v.fork.installed_error ? { installed_error: v.fork.installed_error } : {}), ...(v.fork.undeployed ? { undeployed: v.fork.undeployed } : {}),
         ...(v.fork.release ? { release: v.fork.release } : {}), ...(v.fork.head ? { head: v.fork.head } : {}),
         ...(!v.fork.ok ? { error: v.fork.error } : {}),
       } } : {}),

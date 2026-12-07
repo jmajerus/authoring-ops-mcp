@@ -13,8 +13,8 @@ export interface ForkConfig {
 
 export interface Comparison { ahead: number; behind: number }
 
-/** What the fork deploy (tools/deploy-fork.mjs) last installed, from forks.json in the state directory. */
-export interface Installed { commit: string; branch?: string; at?: string }
+/** The commit the service has installed, as read from the server (installed.ts), and when it was last read. */
+export interface Installed { commit: string; read_at: string }
 
 export interface ForkState {
   ok: boolean;
@@ -24,8 +24,10 @@ export interface ForkState {
   upstream: string;
   repo: string;
   branch: string;
-  /** The commit the deploy installed. Without one, the comparisons are of the branch's tip. */
+  /** The commit the server has installed. Without one, the comparisons are of the branch's tip. */
   installed?: Installed;
+  /** Why the installed commit couldn't be read at the last try (the last one read, if any, stands). */
+  installed_error?: string;
   /** Commits on the branch that aren't installed (ahead), and installed ones that aren't on it (behind). */
   undeployed?: Comparison;
   release?: { tag: string; at?: string } & Comparison;
@@ -54,8 +56,8 @@ const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "obj
 const ref = (s: string) => s.split("/").map(encodeURIComponent).join("/");
 
 /**
- * Compares what the service runs with upstream's latest release and default branch: the installed commit when the
- * deploy recorded one, else the branch's tip. With an installed commit, also counts the branch's commits not yet
+ * Compares what the service runs with upstream's latest release and default branch: the installed commit when it
+ * could be read, else the branch's tip. With an installed commit, also counts the branch's commits not yet
  * deployed. On failure the last good numbers are kept, marked not ok.
  */
 export async function probeFork(upstream: string, fork: ForkConfig, get: GitHubGet, at: string, last?: ForkState, installed?: Installed): Promise<ForkState> {
@@ -92,16 +94,6 @@ export async function probeFork(upstream: string, fork: ForkConfig, get: GitHubG
       ...(same && last.undeployed ? { undeployed: last.undeployed } : {}),
     };
   }
-}
-
-/** forks.json's records, by service; anything unreadable is left out. */
-export function readInstalled(raw: unknown): Record<string, Installed> {
-  if (!isObject(raw)) return {};
-  return Object.fromEntries(Object.entries(raw).filter(([, v]) => isObject(v) && typeof v.commit === "string" && /^[0-9a-f]{7,40}$/.test(v.commit))
-    .map(([k, v]) => {
-      const r = v as Record<string, unknown>;
-      return [k, { commit: r.commit as string, ...(typeof r.branch === "string" ? { branch: r.branch } : {}), ...(typeof r.at === "string" ? { at: r.at } : {}) }];
-    }));
 }
 
 /** "3 ahead, 12 behind v0.17.2", for a line on a page. */

@@ -77,14 +77,22 @@ export function findFindings(
       found.push({ id: `source:stats:${s.name}`, severity: "drift", fix: s.stats.owner ?? fix, summary: `${s.name}'s numbers can't be read.`, detail: s.stats.error, after_minutes: 5 });
     }
     const f = s.fork;
+    const command = config.services.find((c) => c.name === s.name)?.fork?.deploy_command;
+    const forkFix = f ? (command ? `${f.repo}: ${command}` : f.repo) : fix;
+    if (f?.installed_error) {
+      found.push({
+        id: `source:installed:${s.name}`, severity: "drift", fix: config.self?.repo ?? "authoring-ops-mcp", after_minutes: 30,
+        summary: `Which commit ${s.name} runs can't be read from its server.`, detail: f.installed_error,
+      });
+    }
     if (f?.undeployed?.ahead) {
       found.push({
-        id: `fork-undeployed:${s.name}`, severity: "drift", fix: `${f.repo}: npm run deploy:fork -- ${s.name}`, after_minutes: 60,
+        id: `fork-undeployed:${s.name}`, severity: "drift", fix: forkFix, after_minutes: 60,
         summary: `${f.repo}'s ${f.branch} has ${f.undeployed.ahead} commit${f.undeployed.ahead === 1 ? "" : "s"} that ${s.name} doesn't run yet.`,
       });
     }
     if (f?.undeployed?.behind) {
-      found.push({ id: `fork-off-branch:${s.name}`, severity: "drift", fix: `${f.repo}: npm run deploy:fork -- ${s.name}`, summary: `${s.name} runs a commit that isn't on ${f.repo}'s ${f.branch}.` });
+      found.push({ id: `fork-off-branch:${s.name}`, severity: "drift", fix: forkFix, summary: `${s.name} runs a commit that isn't on ${f.repo}'s ${f.branch}.` });
     }
     for (const c of s.health?.dependencies ?? []) {
       if (!c.ok) found.push({ id: `dependency:${s.name}:${c.name}`, severity: "fail", fix, summary: `${s.name} reports that it can't reach ${c.name}.` });
