@@ -110,10 +110,13 @@ describe("config", () => {
   });
   it("takes where to read a fork's installed commit, and refuses the old deploy block", () => {
     const fork = (f: Record<string, unknown>) => () => parseConfig({ suite: "x", services: [{ name: "a", mcp: "http://a", upstream: "https://github.com/up/a", fork: { repo: "me/a", branch: "lan", ...f } }] });
-    expect(fork({ installed: { ssh: "u@h", venv: "/opt/a/venv", package: "a-server" }, deploy_command: "node lan/deploy.mjs" })().services[0].fork)
-      .toEqual({ repo: "me/a", branch: "lan", installed: { ssh: "u@h", venv: "/opt/a/venv", package: "a-server" }, deploy_command: "node lan/deploy.mjs" });
-    expect(fork({ installed: { ssh: "h", venv: "/v", package: "p" } })).toThrow(/user@host/);
-    expect(fork({ installed: { ssh: "u@h", venv: "/v; rm -rf /", package: "p" } })).toThrow(/plain path/);
+    const at = (i: Record<string, unknown>) => ({ installed: { ssh: "u@h", host_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIE1AT7hx60V", venv: "/opt/a/venv", package: "a-server", ...i } });
+    expect(fork({ ...at({}), deploy_command: "node lan/deploy.mjs" })().services[0].fork)
+      .toEqual({ repo: "me/a", branch: "lan", installed: { ssh: "u@h", host_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIE1AT7hx60V", venv: "/opt/a/venv", package: "a-server" }, deploy_command: "node lan/deploy.mjs" });
+    expect(fork(at({ ssh: "h" }))).toThrow(/user@host/);
+    expect(fork(at({ venv: "/v; rm -rf /" }))).toThrow(/plain path/);
+    expect(fork(at({ host_key: undefined }))).toThrow(/host_key must be a name/);
+    expect(fork(at({ host_key: "AAAA; touch /tmp/x" }))).toThrow(/host's public key/);
     expect(fork({ deploy: { ssh: "root@h" } })).toThrow(/no longer deploys forks/);
   });
 });
@@ -549,12 +552,12 @@ describe("the server", () => {
   it("compares the commit read from the server, reports commits waiting to be deployed, and keeps the last read when a read fails", async () => {
     const sha = "cb7d56d6eb31a5c3ddc73b6ca8068774d7cd1a1c";
     const withInstalled = parseConfig({ ...JSON.parse(JSON.stringify(config)), services: [config.services[0],
-      { ...JSON.parse(JSON.stringify(config.services[1])), fork: { repo: "me/b", branch: "lan", deploy_command: "node lan/deploy.mjs", installed: { ssh: "u@b", venv: "/opt/b/venv", package: "b-server" } } }] });
+      { ...JSON.parse(JSON.stringify(config.services[1])), fork: { repo: "me/b", branch: "lan", deploy_command: "node lan/deploy.mjs", installed: { ssh: "u@b", host_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIE1AT7hx60V", venv: "/opt/b/venv", package: "b-server" } } }] });
     let answer: string | Error = new Error("ssh u@b: Permission denied (publickey).");
     let reads = 0;
     const { w, poller } = world(undefined, async (source) => {
       reads++;
-      expect(source).toEqual({ ssh: "u@b", venv: "/opt/b/venv", package: "b-server" });
+      expect(source).toMatchObject({ ssh: "u@b", venv: "/opt/b/venv", package: "b-server" });
       if (answer instanceof Error) throw answer;
       return answer;
     }, withInstalled);
@@ -602,7 +605,7 @@ describe("the server", () => {
 
   it("makes an unreadable installed commit a finding after half an hour, with the error kept off the public page", async () => {
     const withInstalled = parseConfig({ ...JSON.parse(JSON.stringify(config)), services: [config.services[0],
-      { ...JSON.parse(JSON.stringify(config.services[1])), fork: { repo: "me/b", branch: "lan", installed: { ssh: "u@b", venv: "/opt/b/venv", package: "b-server" } } }] });
+      { ...JSON.parse(JSON.stringify(config.services[1])), fork: { repo: "me/b", branch: "lan", installed: { ssh: "u@b", host_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIE1AT7hx60V", venv: "/opt/b/venv", package: "b-server" } } }] });
     const { w, poller } = world(undefined, async () => { throw new Error("ssh u@b: Permission denied (publickey)."); }, withInstalled);
     await poller.poll();
     expect(ids(poller.snapshot!)).not.toContain("source:installed:b-mcp");
@@ -613,6 +616,19 @@ describe("the server", () => {
     });
     const page = servicePage(poller.snapshot!, "b-mcp", [], w.now.getTime())!;
     expect(page).not.toContain("Permission denied");
+  });
+
+  it("keeps the commit last read across a restart, while the server can't be read", async () => {
+    const sha = "cb7d56d6eb31a5c3ddc73b6ca8068774d7cd1a1c";
+    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "ops-state-")), "state.json");
+    const suite = parseConfig({ ...JSON.parse(JSON.stringify(config)), services: [config.services[0],
+      { ...JSON.parse(JSON.stringify(config.services[1])), fork: { repo: "me/b", branch: "lan", installed: { ssh: "u@b", host_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIE1AT7hx60V", venv: "/opt/b/venv", package: "b-server" } } }] });
+    const github = async () => ({ default_branch: "main", ahead_by: 0, behind_by: 0 });
+    const before = new Poller(suite, new Store(file), { github, fetchJson: async () => ({}), listTools: async () => [], readInstalled: async () => sha });
+    await before.poll();
+    const after = new Poller(suite, new Store(file), { github, fetchJson: async () => ({}), listTools: async () => [], readInstalled: async () => { throw new Error("ssh u@b: Connection refused"); } });
+    await after.poll();
+    expect(after.snapshot!.services.find((s) => s.name === "b-mcp")!.fork).toMatchObject({ installed: { commit: sha }, installed_error: "ssh u@b: Connection refused" });
   });
 
   it("shows a library's numbers from the service that keeps them, and says when they can't be read", async () => {

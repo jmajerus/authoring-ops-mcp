@@ -135,7 +135,10 @@ zotero-mcp is someone else's project, run from a fork (`jmajerus/zotero-mcp`, br
 deploy it: the fork's own script does, from a zotero-mcp checkout (`node lan/deploy.mjs`; see the fork's
 `lan/README.md`). What this server needs is which commit is installed. Every ten minutes it reads it from the
 server, over SSH, from pip's record of the install (`direct_url.json`), the same record the fork's deploy reads.
-The service's `fork.installed` in the suite config says where: `ssh` (user@host), `venv`, `package`.
+The service's `fork.installed` in the suite config says where: `ssh` (user@host), `host_key`, `venv`, `package`.
+`host_key` pins the host's public key (`ssh-keyscan -t ed25519 <host>` from a machine that already trusts it, or
+`/etc/ssh/ssh_host_ed25519_key.pub` on the host): a host answering with any other key isn't asked. The commit last
+read is kept in the state file, so a restart while the server can't be read still knows it.
 
 The SSH key is the `ops` user's, made by `npm run deploy -- --provision`, which prints its public half
 (`ops_key=`). On the fork's LXC, add it to that login's `~/.ssh/authorized_keys`, restricted to the one command

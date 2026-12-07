@@ -86,11 +86,12 @@ export function parseConfig(raw: unknown): SuiteConfig {
       if (s.fork.deploy !== undefined) throw new Error(`${name}.fork.deploy is gone: this server no longer deploys forks. Give fork.installed (where to read the commit) and fork.deploy_command instead.`);
       if (s.fork.installed !== undefined) {
         const i = s.fork.installed;
-        if (!isObject(i)) throw new Error(`${name}.fork.installed must be { ssh, venv, package }.`);
-        const ssh = text(i.ssh, `${name}.fork.installed.ssh`), venv = text(i.venv, `${name}.fork.installed.venv`), pkg = text(i.package, `${name}.fork.installed.package`);
+        if (!isObject(i)) throw new Error(`${name}.fork.installed must be { ssh, host_key, venv, package }.`);
+        const ssh = text(i.ssh, `${name}.fork.installed.ssh`), host_key = text(i.host_key, `${name}.fork.installed.host_key`), venv = text(i.venv, `${name}.fork.installed.venv`), pkg = text(i.package, `${name}.fork.installed.package`);
         if (!/^[\w.-]+@[\w.-]+$/.test(ssh)) throw new Error(`${name}.fork.installed.ssh must be user@host.`);
         if (!/^\/[\w./-]+$/.test(venv) || !/^[\w.-]+$/.test(pkg)) throw new Error(`${name}.fork.installed has a venv or package that isn't a plain path or name.`);
-        service.fork.installed = { ssh, venv, package: pkg };
+        if (!/^(ssh-ed25519|ecdsa-sha2-nistp\d+|ssh-rsa) [A-Za-z0-9+/]+=*$/.test(host_key)) throw new Error(`${name}.fork.installed.host_key must be the host's public key ("ssh-ed25519 AAAA…"), as ssh-keyscan or its /etc/ssh/ssh_host_*_key.pub gives it.`);
+        service.fork.installed = { ssh, host_key, venv, package: pkg };
       }
       if (s.fork.deploy_command !== undefined) service.fork.deploy_command = text(s.fork.deploy_command, `${name}.fork.deploy_command`);
     }

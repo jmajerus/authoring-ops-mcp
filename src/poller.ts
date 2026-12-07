@@ -186,7 +186,8 @@ export class Poller {
 
   /**
    * The commit a fork's server has installed, read every INSTALLED_SECONDS (or now, on a poll by hand). A failed
-   * read keeps the last commit read, with the error; undefined for a service with nowhere to read it from.
+   * read keeps the last commit read, with the error, even across a restart (the store keeps it); undefined for a
+   * service with nowhere to read it from.
    */
   private async installedOf(service: ServiceConfig, at: string, relist: boolean) {
     const source = service.fork?.installed;
@@ -195,9 +196,12 @@ export class Poller {
     if (last && !relist && Date.parse(at) - Date.parse(last.tried_at) < INSTALLED_SECONDS * 1000) return last;
     let next: { installed?: Installed; error?: string; tried_at: string };
     try {
-      next = { installed: { commit: await this.readInstalled(source), read_at: at }, tried_at: at };
+      const installed = { commit: await this.readInstalled(source), read_at: at };
+      this.store.installed(service.name, installed);
+      next = { installed, tried_at: at };
     } catch (error) {
-      next = { ...(last?.installed ? { installed: last.installed } : {}), error: (error as Error).message ?? String(error), tried_at: at };
+      const kept = last?.installed ?? this.store.installed(service.name);
+      next = { ...(kept ? { installed: kept } : {}), error: (error as Error).message ?? String(error), tried_at: at };
     }
     this.installed.set(service.name, next);
     return next;

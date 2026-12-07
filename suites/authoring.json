@@ -18,7 +18,7 @@
     { "name": "zotero-mcp", "mcp": "http://zotero-mcp.localdomain:8000/mcp", "third_party": true, "upstream": "https://github.com/54yyyu/zotero-mcp",
       "stats": { "url": "http://holdings-mcp.localdomain:8000/api/zotero/stats", "owner": "jmajerus/holdings-mcp" },
       "fork": { "repo": "jmajerus/zotero-mcp", "branch": "lan", "deploy_command": "node lan/deploy.mjs",
-      "installed": { "ssh": "authoring@zotero-mcp.localdomain", "venv": "/opt/zotero-mcp/venv", "package": "zotero-mcp-server" } } }
+      "installed": { "ssh": "authoring@zotero-mcp.localdomain", "host_key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIE1AT7hx60V/O8wb1wtvvnGgbXe6GOmqzvww5M6mcSa4", "venv": "/opt/zotero-mcp/venv", "package": "zotero-mcp-server" } } }
   ],
   "subscribers": {
     "url": "http://terminology-mcp.localdomain:8000/api/subscribers",
