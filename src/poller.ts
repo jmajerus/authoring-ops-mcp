@@ -149,7 +149,9 @@ export class Poller {
         if (tools && tools !== last) this.listedAt.set(service.name, deploy);
         if (tools) this.tools.set(service.name, tools);
         if (fork) this.forks.set(service.name, fork);
-        const forkShown = fork && read?.error ? { ...fork, installed_error: read.error } : fork;
+        // The latest read, not the copy a cached comparison carries: the same commit can be read again with more
+        // (an install time, once the server's command gives one), and a read can fail while the comparison stands.
+        const forkShown = fork && (read ? { ...fork, ...(now ? { installed: now } : {}), ...(read.error ? { installed_error: read.error } : {}) } : fork);
         if (stats) this.stats.set(service.name, stats);
         return { service, health, tools, fork: forkShown, stats };
       })),

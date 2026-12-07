@@ -94,7 +94,7 @@ echo "authorized"`);
 
   // The real path: ops, its key, the pinned host key, the deployed release's code.
   const json = Buffer.from(JSON.stringify(source)).toString("base64");
-  const out = await runAsRoot(`cd /tmp && runuser -u ops -- node -e 'import("/opt/${NAME}/current/dist/installed.js").then((m) => m.sshInstalled(JSON.parse(Buffer.from(process.argv[1], "base64")))).then((c) => console.log("ops reads " + c), (e) => { console.log("ops cannot read it: " + e.message); process.exit(1); })' ${json}`)
+  const out = await runAsRoot(`cd /tmp && runuser -u ops -- node -e 'import("/opt/${NAME}/current/dist/installed.js").then((m) => m.sshInstalled(JSON.parse(Buffer.from(process.argv[1], "base64")))).then((r) => console.log("ops reads " + r.commit + (r.installed_at ? ", installed " + r.installed_at : ""))), (e) => { console.log("ops cannot read it: " + e.message); process.exit(1); })' ${json}`)
     .catch(() => { throw new Error(`The key is on ${source.ssh}, but ops can't read the commit yet. Is this checkout deployed (npm run deploy)?`); });
   if (!/ops reads [0-9a-f]{40}/.test(out)) throw new Error("ops didn't read a commit.");
   console.log(`Done: the server reads ${name}'s commit at its next read (within ten minutes), or now with POST /api/poll.`);

@@ -578,12 +578,15 @@ describe("the server", () => {
     expect(fork()).toMatchObject({ ok: true, installed: { commit: sha }, release: { behind: 41 }, undeployed: { ahead: 2, behind: 0 } });
     expect(fork().installed_error).toBeUndefined();
 
-    // Within ten minutes the last read stands; a poll by hand reads again.
+    // Within ten minutes the last read stands; a poll by hand reads again, and shows what it read even while the
+    // hour's comparison of the same commit is kept.
     w.tick(1);
     await poller.poll();
     expect(reads).toBe(2);
+    answer = { commit: sha, installed_at: "2026-11-16T10:30:00.000Z" };
     await poller.poll(true);
     expect(reads).toBe(3);
+    expect(fork().installed).toMatchObject({ installed_at: "2026-11-16T10:30:00.000Z" });
 
     // A failed read keeps the commit last read, with the error.
     answer = new Error("ssh u@b: Connection timed out");
