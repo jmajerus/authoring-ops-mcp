@@ -1,4 +1,5 @@
-import { type ServiceConfig, type SuiteConfig, mergeToolGroups } from "./config.js";
+import { type PortalConfig, type ServiceConfig, type SuiteConfig, mergeToolGroups, skillsPortal } from "./config.js";
+import type { PortalsState } from "./portals.js";
 import type { ForkState } from "./github.js";
 import type { ChecksState, HealthState, StatsState, SubscribersState, ToolsState } from "./probes.js";
 import type { SkillSet } from "./skills.js";
@@ -57,7 +58,7 @@ export function toolsTotal(services: ServiceState[], skills?: SkillSet, selfList
 
 export function findFindings(
   config: SuiteConfig, services: ServiceState[], subscribers: SubscribersState | undefined, checks: ChecksState | undefined,
-  store: Store, at: string, skills?: SkillSet,
+  store: Store, at: string, skills?: SkillSet, portals?: PortalsState,
 ): Finding[] {
   const found: Candidate[] = [];
   const owner = (name: string) => config.services.find((s: ServiceConfig) => s.name === name)?.repo ?? name;
@@ -147,7 +148,8 @@ export function findFindings(
   }
 
   if (skills) found.push(...skillFindings(config, services, skills));
-  if (config.session_tools) found.push(...toolListFindings(config, services, skills));
+  if (config.portals) found.push(...toolListFindings(config, config.portals, services, skills));
+  if (config.portals && portals) found.push(...portalFindings(config, config.portals, services, portals));
 
   const total = toolsTotal(services, skills, !!config.self);
   if (config.tool_budget !== undefined && total > config.tool_budget) {
@@ -166,60 +168,116 @@ export function findFindings(
     .sort((a, b) => (a.severity === b.severity ? a.first_seen.localeCompare(b.first_seen) : a.severity === "fail" ? -1 : 1));
 }
 
-/** How many tools each group of a tool list names, for the status and the dashboard. */
-export const toolGroupCounts = (groups: Record<string, Record<string, string[]>>): Record<string, number> =>
-  Object.fromEntries(Object.entries(groups).map(([group, byService]) => [group, Object.values(byService).flat().length]));
-
 /**
- * Do the tool lists still fit? A tool the skills call that session_tools leaves out is a tool a skill can't reach
- * in a portal set up from it; a tool either list names that its service no longer lists is a toggle with nothing
- * behind it; and, once other_tools is kept, a tool in neither list is one nobody has decided about yet. This
- * server's own tools are its row when it has one, and what it serves otherwise. A listing that failed proves
- * nothing and is passed over.
+ * Do the portals' lists still fit? A tool a list names that its service no longer lists is a toggle with nothing
+ * behind it; a tool in no portal's list is one nobody has decided about yet; and a tool the skills call that their
+ * portal leaves out is one a skill can't reach. This server's own tools are its row when it has one, and what it
+ * serves otherwise. A listing that failed proves nothing and is passed over.
  */
-function toolListFindings(config: SuiteConfig, services: ServiceState[], skills?: SkillSet): Candidate[] {
+function toolListFindings(config: SuiteConfig, portals: PortalConfig[], services: ServiceState[], skills?: SkillSet): Candidate[] {
   const repo = config.self?.repo ?? `${config.suite}-ops-mcp`;
   const self = `${config.suite}-ops-mcp`;
-  const session = mergeToolGroups(config.session_tools), other = mergeToolGroups(config.other_tools);
-  const listing = (name: string) => {
-    const service = services.find((s) => s.name === name);
-    return service ? (service.tools?.ok ? service.tools.names : undefined) : name === self ? ownToolNames(skills) : undefined;
-  };
+  const listing = (name: string) => listingOf(name, services, self, skills);
   const found: Candidate[] = [];
-  for (const [key, list] of [["session_tools", session], ["other_tools", other]] as const) {
-    for (const [name, tools] of Object.entries(list)) {
+  const sorted = new Set<string>();
+  for (const portal of portals) {
+    for (const [name, tools] of Object.entries(mergeToolGroups(portal.groups))) {
+      tools.forEach((t) => sorted.add(`${name} ${t}`));
       const listed = listing(name);
       if (!listed) continue;
       for (const tool of tools.filter((t) => !listed.includes(t))) {
-        found.push({ id: `${key.replace("_", "-")}:gone:${name}:${tool}`, severity: "drift", fix: `${repo} (${key})`, summary: `${key} names ${name}'s ${tool}, which ${name} doesn't list.` });
+        found.push({ id: `portal-list:gone:${portal.name}:${name}:${tool}`, severity: "drift", fix: `${repo} (portals.${portal.name})`, summary: `The ${portal.name} portal's list names ${name}'s ${tool}, which ${name} doesn't list.` });
       }
     }
   }
-  if (config.other_tools) {
-    const names = [...new Set([...services.map((s) => s.name), self])];
-    for (const name of names) {
-      for (const tool of (listing(name) ?? []).filter((t) => !session[name]?.includes(t) && !other[name]?.includes(t))) {
-        found.push({
-          id: `tools:unsorted:${name}:${tool}`, severity: "drift", fix: `${repo} (session_tools or other_tools)`,
-          summary: `${name} lists ${tool}, which neither session_tools nor other_tools has: decide whether a working session gets it.`,
-        });
-      }
+  for (const name of [...new Set([...services.map((s) => s.name), self])]) {
+    for (const tool of (listing(name) ?? []).filter((t) => !sorted.has(`${name} ${t}`))) {
+      found.push({
+        id: `tools:unsorted:${name}:${tool}`, severity: "drift", fix: `${repo} (portals)`,
+        summary: `${name} lists ${tool}, which no portal's list has: decide which portal it belongs in.`,
+      });
     }
   }
-  if (skills?.toolsUsed) {
+  const home = skillsPortal(config);
+  if (home && skills?.toolsUsed) {
+    const inHome = mergeToolGroups(home.groups);
     const skillsRepo = skills.version.repo ?? "the skills repository";
     for (const [name, tools] of Object.entries(skills.toolsUsed)) {
       if (name !== self && !services.some((s) => s.name === name)) continue; // skills:service says so already
-      for (const tool of tools.filter((t) => !session[name]?.includes(t))) {
+      for (const tool of tools.filter((t) => !inHome[name]?.includes(t))) {
         found.push({
-          id: `session-tools:skill:${name}:${tool}`, severity: "drift", fix: `${repo} (session_tools); or ${skillsRepo}, if the skills shouldn't need it`,
-          summary: `The skills call ${name}'s ${tool}, which session_tools leaves out, so a working session can't reach it.`,
+          id: `portal-list:skill:${name}:${tool}`, severity: "drift", fix: `${repo} (portals.${home.name}); or ${skillsRepo}, if the skills shouldn't need it`,
+          summary: `The skills call ${name}'s ${tool}, which the ${home.name} portal's list leaves out, so a working session can't reach it.`,
         });
       }
     }
   }
   return found;
 }
+
+/** A service's tools as this server last listed them; undefined when the listing failed or there is none. */
+function listingOf(name: string, services: ServiceState[], self: string, skills?: SkillSet): string[] | undefined {
+  const service = services.find((s) => s.name === name);
+  return service ? (service.tools?.ok ? service.tools.names : undefined) : name === self ? ownToolNames(skills) : undefined;
+}
+
+/** "a, b, c and 4 more" */
+const some = (tools: string[]) => (tools.length > 4 ? `${tools.slice(0, 3).join(", ")} and ${tools.length - 3} more` : tools.join(", "));
+
+/**
+ * Does each portal expose what its list says? Read from Cloudflare: a portal not found by its hostname, tools it
+ * exposes that belong to another portal or none, tools of its own it leaves off, servers it links that the suite
+ * doesn't know, and Cloudflare's copy of a service's tools gone out of date. One finding per portal and service,
+ * counting its tools.
+ */
+function portalFindings(config: SuiteConfig, portals: PortalConfig[], services: ServiceState[], state: PortalsState): Candidate[] {
+  const repo = config.self?.repo ?? `${config.suite}-ops-mcp`;
+  const self = `${config.suite}-ops-mcp`;
+  if (!state.ok) {
+    return [{ id: "source:portals", severity: "drift", fix: "CLOUDFLARE_PORTALS_TOKEN (read-only)", summary: "The portals' settings can't be read from Cloudflare.", detail: state.error, after_minutes: 30 }];
+  }
+  const found: Candidate[] = [];
+  for (const read of state.portals) {
+    const portal = portals.find((p) => p.name === read.name)!;
+    const toggles = `the ${read.name} portal's tool toggles`;
+    if (!read.found) {
+      found.push({ id: `portal:missing:${read.name}`, severity: "drift", fix: `Cloudflare: create the ${read.name} portal, or ${repo} (portals.${read.name}.hostname)`, summary: `No Cloudflare portal has the hostname ${read.hostname}.` });
+      continue;
+    }
+    const should = mergeToolGroups(portal.groups);
+    for (const name of [...new Set([...Object.keys(should), ...Object.keys(read.exposed)])]) {
+      const exposed = read.exposed[name];
+      const listed = listingOf(name, services, self) ?? exposed ?? [];
+      if (!exposed) {
+        if (should[name]?.length) found.push({ id: `portal:no-server:${read.name}:${name}`, severity: "drift", fix: toggles, summary: `The ${read.name} portal doesn't link ${name}, though its list has ${should[name].length === 1 ? "one of its tools" : `${should[name].length} of its tools`}.`, items: should[name].length });
+        continue;
+      }
+      const extra = exposed.filter((t) => !should[name]?.includes(t));
+      const lacking = (should[name] ?? []).filter((t) => !exposed.includes(t) && listed.includes(t));
+      if (extra.length) found.push({ id: `portal:extra:${read.name}:${name}`, severity: "drift", fix: toggles, items: extra.length, summary: `The ${read.name} portal exposes ${extra.length} of ${name}'s tools its list leaves out: ${some(extra)}.` });
+      if (lacking.length) found.push({ id: `portal:lacking:${read.name}:${name}`, severity: "drift", fix: toggles, items: lacking.length, summary: `The ${read.name} portal leaves out ${lacking.length} of ${name}'s tools its list has: ${some(lacking)}.` });
+    }
+    for (const id of read.unmatched) {
+      found.push({ id: `portal:unmatched:${read.name}:${id}`, severity: "drift", fix: `${repo} (a service's portal_server)`, summary: `The ${read.name} portal links a server, ${id}, that matches no service in the suite.` });
+    }
+  }
+  for (const [name, tools] of Object.entries(state.synced)) {
+    const listed = listingOf(name, services, self);
+    if (!listed) continue;
+    const missing = listed.filter((t) => !tools.includes(t)), gone = tools.filter((t) => !listed.includes(t));
+    if (missing.length || gone.length) {
+      found.push({
+        id: `portal:stale:${name}`, severity: "drift", fix: `Cloudflare: Sync capabilities on ${name}`, after_minutes: 150,
+        summary: `Cloudflare's copy of ${name}'s tools is out of date${missing.length ? `: it lacks ${some(missing)}` : ""}${gone.length ? `${missing.length ? ", and" : ":"} still has ${some(gone)}` : ""}.`,
+      });
+    }
+  }
+  return found;
+}
+
+/** How many tools each group of a portal names, for the status and the pages. */
+export const toolGroupCounts = (groups: Record<string, Record<string, string[]>>): Record<string, number> =>
+  Object.fromEntries(Object.entries(groups).map(([group, byService]) => [group, Object.values(byService).flat().length]));
 
 /**
  * Do the services still list the tools the skills call? A renamed or dropped tool otherwise shows only when a

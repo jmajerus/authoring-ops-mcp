@@ -2,7 +2,8 @@ import type { Finding, ServiceState } from "./findings.js";
 import { type ForkState, forkLine } from "./github.js";
 import type { StatsState } from "./probes.js";
 import { VERSION } from "./version.js";
-import type { Snapshot } from "./poller.js";
+import type { PortalConfig } from "./config.js";
+import type { PortalRow, Snapshot } from "./poller.js";
 import { versionLabel } from "./skills.js";
 
 /**
@@ -290,21 +291,35 @@ ${findings.length ? `${lan && v.admin ? `<p>Fixed at ${link(v.admin, `${name} ad
 </body></html>`;
 }
 
-/** "; 54 for a working session and 59 for admin sessions, by group": the totals, and the page that has the rest. */
-const sessionLine = (s: Snapshot) => {
-  if (!s.session_tools) return "";
-  const sum = (groups: Record<string, number>) => Object.values(groups).reduce((n, c) => n + c, 0);
-  return `; ${sum(s.session_tools)} for a working session${s.other_tools ? ` and ${sum(s.other_tools)} for admin sessions` : ""}, <a href="/tools">by group</a>`;
+const sum = (groups: Record<string, number>) => Object.values(groups).reduce((n, c) => n + c, 0);
+
+/** "; 54 in the authoring portal and 59 in the admin portal, by group": each portal's total, and the page with the rest. */
+const portalsLine = (s: Snapshot) => {
+  if (!s.portals) return "";
+  const parts = s.portals.map((p) => `${sum(p.groups)} in the ${esc(p.name)} portal`);
+  return `; ${parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}` : parts[0]}, <a href="/tools">by group</a>`;
 };
 
-type ToolGroups = Record<string, Record<string, string[]>>;
+/** A portal's findings from Cloudflare (its id is portal:<what>:<portal>[:…]), and from its own list. */
+const portalFindingsOf = (s: Snapshot, name: string) => s.findings.filter((f) => f.id.startsWith("portal:") && f.id.split(":")[2] === name);
+
+/** How a portal stands: matching its list, out of step, not created, or not read (no token, or Cloudflare not answering). */
+function portalState(s: Snapshot, p: PortalRow): string {
+  if (!p.hostname) return pill("stale", "not created yet");
+  if (!s.portals_read) return `<span class="s">not read: no Cloudflare token</span>`;
+  if (!s.portals_read.ok) return pill("stale", "can't be read");
+  if (p.found === false) return pill("down", "not found");
+  const n = portalFindingsOf(s, p.name).reduce((k, f) => k + (f.items ?? 1), 0);
+  return n ? pill("stale", `${n} out of step`) : pill("up", "matches its list");
+}
 
 /**
- * Every tool the suite lists, as the suite config sorts them: what a working session gets (session_tools) and
- * what it goes without (other_tools), group by group, with which of them the skills call and any a list names
- * that its service no longer lists. Public, as the service pages are: tool names only.
+ * Every tool the suite lists, as the suite config sorts them into portals: each portal's groups, with which tools
+ * the skills call and any a list names that its service no longer lists; tools no portal has yet; and, with a
+ * Cloudflare token, whether each portal exposes what its list says. Public, as the service pages are: tool names
+ * and portal hostnames only.
  */
-export function toolsPage(s: Snapshot | undefined, suite: string, lists: { session?: ToolGroups; other?: ToolGroups }, toolsUsed: Record<string, string[]> = {}, options: PageOptions = {}): string {
+export function toolsPage(s: Snapshot | undefined, suite: string, portals: PortalConfig[] = [], toolsUsed: Record<string, string[]> = {}, options: PageOptions = {}): string {
   const { lan = false, now = Date.now() } = options;
   if (!s) return waiting(suite, "Tools", "tools", lan);
   const head = top(`tools · ${s.suite} suite`, "tools", s, lan);
@@ -316,12 +331,8 @@ export function toolsPage(s: Snapshot | undefined, suite: string, lists: { sessi
   };
   const listing = (name: string) => { const t = s.services.find((v) => v.name === name)?.tools; return t?.ok ? t.names : undefined; };
   const called = (name: string, tool: string) => toolsUsed[name]?.includes(tool) ?? false;
-  const groups = [
-    ...Object.entries(lists.session ?? {}).map(([group, by]) => ({ group, list: "working session", by })),
-    ...Object.entries(lists.other ?? {}).map(([group, by]) => ({ group, list: "admin sessions", by })),
-  ];
+  const groups = portals.flatMap((p) => Object.entries(p.groups).map(([group, by]) => ({ group, list: `${p.name} portal`, by })));
   const sorted = new Set(groups.flatMap(({ by }) => Object.entries(by).flatMap(([name, tools]) => tools.map((t) => `${name} ${t}`))));
-  // A tool in no list: unsorted when other_tools is kept (a finding), only "not in a working session" otherwise.
   const rest = s.services.flatMap((v) => (v.tools?.names ?? []).filter((t) => !sorted.has(`${v.name} ${t}`)).map((t) => ({ name: v.name, tool: t })));
   const gone = groups.flatMap(({ by }) => Object.entries(by).flatMap(([name, tools]) => tools.filter((t) => { const l = listing(name); return l && !l.includes(t); })));
   const count = (by: Record<string, string[]>) => Object.values(by).flat().length;
@@ -330,14 +341,23 @@ export function toolsPage(s: Snapshot | undefined, suite: string, lists: { sessi
   if (!groups.length) {
     const rows = s.services.flatMap((v) => (v.tools?.names ?? []).map((t) => `<tr><td>${serviceLink(v.name)}</td><td><code>${esc(t)}</code></td><td>${called(v.name, t) ? "called by the skills" : ""}</td></tr>`));
     return `${head}<h1>Tools <span class="s">${s.tools_total}</span></h1>
-<p class="s">The suite config sorts none of them: set <code>session_tools</code> (and <code>other_tools</code>) to say which a working session gets.</p>
+<p class="s">The suite config sorts none of them: set <code>portals</code> to say which portal each belongs in.</p>
 <div class="wrap"><table><thead><tr><th>Service</th><th>Tool</th><th></th></tr></thead><tbody>${rows.join("\n")}</tbody></table></div></body></html>`;
   }
 
-  const unsortedLabel = lists.other ? "not sorted" : "admin sessions";
-  const state = gone.length ? pill("down", `${gone.length} not listed by their service`) : lists.other && rest.length ? pill("stale", `${rest.length} not sorted`) : pill("up", "every tool sorted");
+  const state = gone.length ? pill("down", `${gone.length} not listed by their service`) : rest.length ? pill("stale", `${rest.length} not sorted`) : pill("up", "every tool sorted");
   const card = (n: number, label: string) => `<div class="card"><strong>${n}</strong><span class="s">${esc(label)}</span></div>`;
-  const cards = `<div class="cards">${card(s.tools_total, "tools in the suite")}${card(total("working session"), "for a working session")}${card(lists.other ? total("admin sessions") : rest.length, "for admin sessions")}${lists.other && rest.length ? card(rest.length, "not sorted") : ""}</div>`;
+  const cards = `<div class="cards">${card(s.tools_total, "tools in the suite")}${portals.map((p) => card(total(`${p.name} portal`), `in the ${p.name} portal`)).join("")}${rest.length ? card(rest.length, "not sorted") : ""}</div>`;
+
+  // Each portal as Cloudflare has it.
+  const portalRows = (s.portals ?? []).map((p) => {
+    const home = p.hostname ? link(`https://${p.hostname}/`, p.hostname) : `<span class="s">no hostname yet</span>`;
+    const why = portalFindingsOf(s, p.name).map((f) => `<li>${esc(f.summary)}</li>`).join("");
+    return `<tr><td>${esc(p.name)}${p.skills ? ` <span class="s">where the skills run</span>` : ""}</td><td>${home}</td><td class="n">${sum(p.groups)}</td><td>${portalState(s, p)}${why ? `<ul class="s">${why}</ul>` : ""}</td></tr>`;
+  }).join("\n");
+  const portalTable = `<h2>Portals</h2>
+<div class="wrap"><table><thead><tr><th>Portal</th><th>Hostname</th><th class="n">Tools</th><th>In Cloudflare</th></tr></thead><tbody>${portalRows}</tbody></table></div>
+<p class="s">The portals share no tools: a client adds one to another, and gets each tool once.${s.portals_read ? ` Read from Cloudflare ${time(s.portals_read.checked_at, now)} ago, hourly.` : " Set CLOUDFLARE_ACCOUNT_ID and a read-only CLOUDFLARE_PORTALS_TOKEN to compare them with what Cloudflare exposes."}</p>`;
 
   // Groups down, services across: where each group's tools come from.
   const names = s.services.map((v) => v.name).filter((n) => groups.some(({ by }) => by[n]) || rest.some((r) => r.name === n));
@@ -347,7 +367,7 @@ export function toolsPage(s: Snapshot | undefined, suite: string, lists: { sessi
   };
   const matrix = [
     ...groups.map(({ group, list, by }) => matrixRow(group, list, (n) => by[n]?.length ?? 0, `#${encodeURIComponent(group)}`)),
-    ...(rest.length ? [matrixRow(lists.other ? "not sorted" : "everything else", unsortedLabel, (n) => rest.filter((r) => r.name === n).length, "#rest")] : []),
+    ...(rest.length ? [matrixRow("not sorted", "no portal yet", (n) => rest.filter((r) => r.name === n).length, "#rest")] : []),
   ];
   const listedBy = (n: string) => s.services.find((v) => v.name === n)?.tools?.names.length ?? 0;
   matrix.push(`<tr><td><strong>all</strong></td><td></td>${names.map((n) => `<td class="n"><strong>${listedBy(n)}</strong></td>`).join("")}<td class="n"><strong>${s.tools_total}</strong></td></tr>`);
@@ -362,13 +382,14 @@ export function toolsPage(s: Snapshot | undefined, suite: string, lists: { sessi
 <div class="wrap"><table><thead><tr><th>Service</th><th>Tool</th><th></th></tr></thead><tbody>${body}</tbody></table></div>`;
   };
   const sections = groups.map(({ group, list, by }) => section(group, group, list, Object.entries(by).flatMap(([name, tools]) => tools.map((tool) => ({ name, tool })))));
-  if (rest.length) sections.push(section("rest", lists.other ? "Not sorted" : "Everything else", lists.other ? "in neither list yet: decide whether a working session gets them" : "admin sessions", rest));
+  if (rest.length) sections.push(section("rest", "Not sorted", "in no portal's list yet: decide which portal each belongs in", rest));
 
   return `${head}<h1>Tools ${state}</h1>
-<p class="s">${polled(s.polled_at, now)} From the suite config: <code>session_tools</code> is what an authoring portal should switch on${lists.other ? `, and <code>other_tools</code> the rest, grouped by why a working session goes without them` : ""}. The portal's own toggles aren't visible from here.</p>
+<p class="s">${polled(s.polled_at, now)} From the suite config's <code>portals</code>: which portal each tool belongs in, grouped by what it's for.</p>
 ${cards}
+${portalTable}
 <h2>By group</h2>
-<div class="wrap"><table><thead><tr><th>Group</th><th>For</th>${names.map((n) => `<th class="n">${serviceLink(n)}</th>`).join("")}<th class="n">All</th></tr></thead><tbody>${matrix.join("\n")}</tbody></table></div>
+<div class="wrap"><table><thead><tr><th>Group</th><th>Portal</th>${names.map((n) => `<th class="n">${serviceLink(n)}</th>`).join("")}<th class="n">All</th></tr></thead><tbody>${matrix.join("\n")}</tbody></table></div>
 ${sections.join("\n")}
 </body></html>`;
 }
@@ -399,11 +420,11 @@ ${subscribersTable(s, now, false, "h1")}
 function tabCards(s: Snapshot): string {
   const card = (href: string, n: number | string, label: string, state: string) =>
     `<a class="card" href="${href}"><strong>${esc(n)}</strong><span class="s">${esc(label)}</span>${state ? `<br>${state}` : ""}</a>`;
-  const toolFindings = s.findings.filter((f) => /^(session-tools|other-tools|tools):|^tool-budget$/.test(f.id)).length;
-  const sum = (groups?: Record<string, number>) => Object.values(groups ?? {}).reduce((n, c) => n + c, 0);
-  const toolState = toolFindings ? pill("stale", `${toolFindings} to sort out`) : s.session_tools ? pill("up", s.other_tools ? "every tool sorted" : "session list fits") : "";
+  const toolFindings = s.findings.filter((f) => /^(portal-list|portal|tools):|^tool-budget$/.test(f.id)).reduce((n, f) => n + (f.items ?? 1), 0);
+  const toolState = toolFindings ? pill("stale", `${toolFindings} out of step`) : s.portals ? pill("up", "every tool sorted") : "";
+  const home = s.portals?.find((p) => p.skills);
   return `<div class="cards">
-${card("/tools", s.tools_total, s.session_tools ? `tools · ${sum(s.session_tools)} for a working session` : "tools", toolState)}
+${card("/tools", s.tools_total, home ? `tools · ${sum(home.groups)} in the ${home.name} portal` : "tools", toolState)}
 ${s.skills ? card("/skills", s.skills.names.length, `skills at ${s.skills.version.ref}`, skillsState(s)) : card("/skills", 0, "skills in this release", "")}
 ${s.subscribers ? card("/subscribers", s.subscribers.items.length, "terminology subscribers", subscribersState(s)) : ""}
 </div>`;
@@ -419,7 +440,7 @@ export function dashboardPage(s: Snapshot | undefined, suite: string, options: P
   const budget = s.tool_budget !== undefined ? ` of a budget of ${s.tool_budget}` : "";
   // The overview sends the rest to their tabs; the admin page keeps everything on one page, for whoever is fixing it.
   const rest = admin
-    ? `<p class="s">${s.tools_total} tools across the suite${budget}${s.services.some((v) => v.name === `${s.suite}-ops-mcp`) ? "" : `, counting this server's ${s.skills ? "four" : "two"}`}${sessionLine(s)}. The portal's own toggles aren't visible from here.</p>
+    ? `<p class="s">${s.tools_total} tools across the suite${budget}${s.services.some((v) => v.name === `${s.suite}-ops-mcp`) ? "" : `, counting this server's ${s.skills ? "four" : "two"}`}${portalsLine(s)}.</p>
 ${subscribersTable(s, now, admin)}
 ${skillsSection(s)}`
     : tabCards(s);

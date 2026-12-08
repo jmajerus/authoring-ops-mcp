@@ -76,7 +76,7 @@ export function serveHttp(poller: Poller, options: ServeOptions): Promise<http.S
       const lan = via === "lan";
       const tabPages: Record<string, () => string | undefined> = {
         "/": () => dashboardPage(poller.snapshot, poller.config.suite, { lan }),
-        "/tools": () => toolsPage(poller.snapshot, poller.config.suite, { session: poller.config.session_tools, other: poller.config.other_tools }, poller.skills?.toolsUsed, { lan }),
+        "/tools": () => toolsPage(poller.snapshot, poller.config.suite, poller.config.portals, poller.skills?.toolsUsed, { lan }),
         "/skills": () => skillsPage(poller.snapshot, poller.config.suite, { lan }),
         "/subscribers": () => subscribersPage(poller.snapshot, poller.config.suite, { lan }),
       };

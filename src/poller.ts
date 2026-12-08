@@ -6,6 +6,7 @@ import {
 } from "./probes.js";
 import { type ForkState, type GitHubGet, type Installed, githubGet, githubRepo, probeFork } from "./github.js";
 import { type ReadInstalled, sshInstalled } from "./installed.js";
+import { type CloudflareGet, type PortalsState, readPortals } from "./portals.js";
 import { type SkillSet, type SkillsVersion, describedServers, skillSummary } from "./skills.js";
 import type { Store } from "./store.js";
 import { VERSION } from "./version.js";
@@ -20,13 +21,16 @@ export interface Snapshot {
   checks?: ChecksState;
   tools_total: number;
   tool_budget?: number;
-  /** How many tools each group of the suite config's session_tools names, when it names any. */
-  session_tools?: Record<string, number>;
-  /** How many tools each group of other_tools names, when it names any. */
-  other_tools?: Record<string, number>;
+  /** Each portal in the suite config: its tool count by group, and, when Cloudflare can be read, whether it was found. */
+  portals?: PortalRow[];
+  /** When the portals were last read from Cloudflare, and whether that worked. Absent without a token. */
+  portals_read?: { ok: boolean; checked_at: string };
   skills?: { version: SkillsVersion; names: string[]; tools_checked: number; list: SkillRow[] };
   findings: Finding[];
 }
+
+/** One portal, for the pages: what its list holds, and what Cloudflare said of it. */
+export interface PortalRow { name: string; hostname?: string; skills: boolean; groups: Record<string, number>; found?: boolean }
 
 /** One skill, for the pages: what it does, the services whose tools it calls, and any of those tools now gone. */
 export interface SkillRow { name: string; summary: string; services: string[]; missing: string[] }
@@ -66,6 +70,9 @@ const deployOf = (h: { version?: string; deployed?: Deployed } | undefined) =>
 /** A fork moves when someone pushes to it or upstream releases: once an hour is plenty, and well inside GitHub's anonymous limit. */
 const FORK_SECONDS = 3600;
 
+/** The portals change when someone edits them: once an hour is plenty, or at once on a poll by hand. */
+const PORTALS_SECONDS = 3600;
+
 /** How often to read the commit a fork's server runs: a deploy shows within this, or at once on a poll by hand. */
 const INSTALLED_SECONDS = 600;
 
@@ -75,6 +82,8 @@ export interface PollerDeps {
   readInstalled?: ReadInstalled;
   /** What this server's own deploy recorded (deployed.json), for its row. Read every poll: a deploy changes it. */
   deployed?: () => Deployed | undefined;
+  /** Cloudflare's API, with a read-only token: what each portal exposes. Unset: the portals aren't read. */
+  cloudflare?: CloudflareGet;
 }
 
 export class Poller {
@@ -93,6 +102,8 @@ export class Poller {
   private readonly installed = new Map<string, { installed?: Installed; error?: string; tried_at: string }>();
   private readonly deployed: () => Deployed | undefined;
   private readonly clock: () => Date;
+  private readonly cloudflare: CloudflareGet | undefined;
+  private portals: PortalsState | undefined;
   /** The skills this release carries, if any. They don't change while it runs. */
   readonly skills: SkillSet | undefined;
 
@@ -104,6 +115,7 @@ export class Poller {
     this.deployed = deps.deployed ?? (() => undefined);
     this.clock = deps.clock ?? (() => new Date());
     this.skills = deps.skills;
+    this.cloudflare = deps.cloudflare;
   }
 
   /**
@@ -174,14 +186,18 @@ export class Poller {
     if (config.self) services.push(this.selfRow(at));
     // By name, so a row is where you'd look for it, whatever order the config lists them in.
     services.sort((a, b) => a.name.localeCompare(b.name));
-    const findings = findFindings(config, services, subscribers, checks, this.store, at, this.skills);
+    const portals = await this.portalsOf(services, at, relist);
+    const findings = findFindings(config, services, subscribers, checks, this.store, at, this.skills, portals);
     this.store.save();
     this.snapshot = {
       suite: config.suite, ...(config.portal ? { portal: config.portal } : {}), polled_at: at, services,
       ...(subscribers ? { subscribers } : {}), ...(checks ? { checks } : {}),
       tools_total: toolsTotal(services, this.skills, !!config.self), ...(config.tool_budget !== undefined ? { tool_budget: config.tool_budget } : {}),
-      ...(config.session_tools ? { session_tools: toolGroupCounts(config.session_tools) } : {}),
-      ...(config.other_tools ? { other_tools: toolGroupCounts(config.other_tools) } : {}),
+      ...(config.portals ? { portals: config.portals.map((p): PortalRow => {
+        const read = portals?.ok ? portals.portals.find((r) => r.name === p.name) : undefined;
+        return { name: p.name, ...(p.hostname ? { hostname: p.hostname } : {}), skills: p.skills, groups: toolGroupCounts(p.groups), ...(read ? { found: read.found } : {}) };
+      }) } : {}),
+      ...(portals ? { portals_read: { ok: portals.ok, checked_at: portals.checked_at } } : {}),
       ...(this.skills ? { skills: {
         version: this.skills.version, names: this.skills.skills.map((s) => s.name),
         tools_checked: Object.values(this.skills.toolsUsed ?? {}).flat().length,
@@ -190,6 +206,18 @@ export class Poller {
       findings,
     };
     return this.snapshot;
+  }
+
+  /** What the portals expose, read from Cloudflare every PORTALS_SECONDS, or now on a poll by hand. */
+  private async portalsOf(services: ServiceState[], at: string, relist: boolean): Promise<PortalsState | undefined> {
+    const { config } = this;
+    if (!this.cloudflare || !config.portals) return undefined;
+    if (this.portals && !relist && Date.parse(at) - Date.parse(this.portals.checked_at) < PORTALS_SECONDS * 1000) return this.portals;
+    const self = `${config.suite}-ops-mcp`;
+    const known = [...config.services, { name: self, ...(config.self?.portal_server ? { portal_server: config.self.portal_server } : {}) }];
+    const listing = (name: string) => { const t = services.find((s) => s.name === name)?.tools; return t?.ok ? t.names : name === self ? ownToolNames(this.skills) : undefined; };
+    this.portals = await readPortals(config.portals, known, listing, this.cloudflare, at);
+    return this.portals;
   }
 
   /**

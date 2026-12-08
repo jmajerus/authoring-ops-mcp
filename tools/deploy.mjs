@@ -14,7 +14,7 @@ import { vendorSkills } from "./vendor-skills.mjs";
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const NAME = "authoring-ops-mcp";
 const HOST = process.env.OPS_DEPLOY_HOST ?? `authoring@${NAME}.localdomain`;
-const ENV_NAMES = ["ACCESS_TEAM_DOMAIN", "OPS_POLL_SECONDS"];
+const ENV_NAMES = ["ACCESS_TEAM_DOMAIN", "OPS_POLL_SECONDS", "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_PORTALS_TOKEN"];
 
 const USAGE = `Usage: npm run deploy -- [--provision | --env | --authorize <service>] [--skip-tests]
 

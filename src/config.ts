@@ -25,7 +25,23 @@ export interface ServiceConfig {
   fork?: ForkConfig & { installed?: InstalledSource; deploy_command?: string };
   /** Numbers about what the service serves, kept by another service (GET → { libraries: [...] }, as holdings-mcp's /api/zotero/stats). */
   stats?: { url: string; owner: string };
+  /** The server's id among Cloudflare's MCP servers, when its hostname (from `public` or `mcp`) doesn't find it. */
+  portal_server?: string;
   third_party: boolean;
+}
+
+/**
+ * One Cloudflare MCP portal and the tools it should expose, in named groups by service (this server is
+ * `<suite>-ops-mcp`). The portals are disjoint, and together they hold every tool the suite lists: a client adds
+ * a portal to get its tools, and never gets one twice.
+ */
+export interface PortalConfig {
+  name: string;
+  /** Its hostname in Cloudflare (authoring.example.com): how its settings are found. Unset: not created yet. */
+  hostname?: string;
+  /** The portal a working session uses, where the skills run. Exactly one has it. */
+  skills: boolean;
+  groups: Record<string, Record<string, string[]>>;
 }
 
 export interface SuiteConfig {
@@ -33,14 +49,10 @@ export interface SuiteConfig {
   portal?: string;
   /** The portal's total tool count to stay under. Unset: the total is shown and nothing is reported. */
   tool_budget?: number;
-  /** The tools a working session needs, in named groups (core: what the skills call; reading: lookups a writer
-   *  may want), each by service (this server is `<suite>-ops-mcp`): what a portal for writing, rather than running,
-   *  the suite should expose. Each poll checks the whole against the skills' tools-used.json and against each
-   *  listing; the portal's own toggles can't be read from here. Unset: nothing is checked. */
-  session_tools?: Record<string, Record<string, string[]>>;
-  /** Every other tool, in groups named for why a working session leaves it out (curation, intake, ops, …). Set,
-   *  every tool the suite lists must be in one list or the other: a new tool is a finding until someone sorts it. */
-  other_tools?: Record<string, Record<string, string[]>>;
+  /** The portals and their tools, in the order the pages show them. Each poll checks them against the listings
+   *  and the skills' tools-used.json, and, with a Cloudflare token, against what each portal really exposes.
+   *  Unset: nothing is checked. */
+  portals?: PortalConfig[];
   services: ServiceConfig[];
   /** A terminology registry (GET → { head|version, subscribers: [...] }). */
   subscribers?: { url: string; owner: string; lag_minutes: number; stale_minutes: number };
@@ -52,7 +64,7 @@ export interface SuiteConfig {
    *  every server's instructions and cuts the result off at a length. */
   guidance: string[];
   /** This server's own row in the services list: its repository, public page, and admin page. Unset: no row. */
-  self?: { repo?: string; public?: string; admin?: string };
+  self?: { repo?: string; public?: string; admin?: string; portal_server?: string };
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -84,6 +96,7 @@ export function parseConfig(raw: unknown): SuiteConfig {
       health: httpUrl(s.health, `${name}.health`), mcp: httpUrl(s.mcp, `${name}.mcp`), admin: httpUrl(s.admin, `${name}.admin`),
       public: httpUrl(s.public, `${name}.public`), upstream: httpUrl(s.upstream, `${name}.upstream`),
       repo: s.repo === undefined ? undefined : text(s.repo, `${name}.repo`),
+      ...(s.portal_server !== undefined ? { portal_server: text(s.portal_server, `${name}.portal_server`) } : {}),
     };
     if (s.fork !== undefined) {
       if (!isObject(s.fork)) throw new Error(`${name}.fork must be { repo, branch }.`);
@@ -119,36 +132,15 @@ export function parseConfig(raw: unknown): SuiteConfig {
   };
   const budget = raw.tool_budget;
   if (budget !== undefined && budget !== null && (typeof budget !== "number" || !(budget > 0))) throw new Error("tool_budget must be a number above 0.");
-  const known = [...services.map((s) => s.name), `${suite}-ops-mcp`];
-  const seen = new Map<string, string>();
-  const toolGroups = (value: unknown, key: string) => {
-    if (value === undefined) return undefined;
-    if (!isObject(value) || !Object.keys(value).length) throw new Error(`${key} must be { group: { service: [tool, ...] } }.`);
-    return Object.fromEntries(Object.entries(value).map(([group, byService]) => {
-      if (Array.isArray(byService)) throw new Error(`${key}.${group} is a list of tools: ${key} puts them in groups, { group: { service: [tool, ...] } }.`);
-      if (!isObject(byService)) throw new Error(`${key}.${group} must be { service: [tool, ...] }.`);
-      return [group, Object.fromEntries(Object.entries(byService).map(([name, tools]) => {
-        if (!known.includes(name)) throw new Error(`${key}.${group} names ${name}, which isn't a service in the ${suite} suite.`);
-        if (!Array.isArray(tools) || !tools.length) throw new Error(`${key}.${group}.${name} must list at least one tool.`);
-        const list = tools.map((t, i) => text(t, `${key}.${group}.${name}[${i}]`));
-        for (const tool of list) {
-          const where = seen.get(`${name} ${tool}`);
-          if (where) throw new Error(`${name}'s ${tool} is listed twice (${where} and ${key}.${group}).`);
-          seen.set(`${name} ${tool}`, `${key}.${group}`);
-        }
-        return [name, list];
-      }))];
-    })) as Record<string, Record<string, string[]>>;
-  };
-  const session_tools = toolGroups(raw.session_tools, "session_tools");
-  const other_tools = toolGroups(raw.other_tools, "other_tools");
-  if (other_tools && !session_tools) throw new Error("other_tools sorts what session_tools leaves out, so it needs a session_tools.");
+  if (raw.session_tools !== undefined || raw.other_tools !== undefined) {
+    throw new Error("session_tools and other_tools are now portals: { <portal>: { hostname, skills, groups: { <group>: { service: [tool, ...] } } } }.");
+  }
+  const portals = parsePortals(raw.portals, suite, services);
   return {
     suite, services,
     portal: httpUrl(raw.portal, "portal"),
     ...(typeof budget === "number" ? { tool_budget: budget } : {}),
-    ...(session_tools ? { session_tools } : {}),
-    ...(other_tools ? { other_tools } : {}),
+    ...(portals ? { portals } : {}),
     ...(isObject(raw.subscribers) ? { subscribers: {
       url: httpUrl(raw.subscribers.url, "subscribers.url", true), owner: text(raw.subscribers.owner, "subscribers.owner"),
       lag_minutes: minutes(raw.subscribers.lag_minutes, 30, "subscribers.lag_minutes"),
@@ -163,18 +155,58 @@ export function parseConfig(raw: unknown): SuiteConfig {
       ...(raw.self.repo !== undefined ? { repo: text(raw.self.repo, "self.repo") } : {}),
       ...(raw.self.public !== undefined ? { public: httpUrl(raw.self.public, "self.public", true) } : {}),
       ...(raw.self.admin !== undefined ? { admin: httpUrl(raw.self.admin, "self.admin", true) } : {}),
+      ...(raw.self.portal_server !== undefined ? { portal_server: text(raw.self.portal_server, "self.portal_server") } : {}),
     } } : {}),
     guidance: Array.isArray(raw.guidance) ? raw.guidance.map((line, i) => text(line, `guidance[${i}]`)) : [],
   };
 }
 
-/** Tool groups as one list by service, whatever group each tool is in. */
+/** Groups of tools as one list by service, whatever group each tool is in. */
 export function mergeToolGroups(groups: Record<string, Record<string, string[]>> | undefined): Record<string, string[]> {
   const merged: Record<string, string[]> = {};
   for (const byService of Object.values(groups ?? {})) {
     for (const [name, tools] of Object.entries(byService)) (merged[name] ??= []).push(...tools);
   }
   return merged;
+}
+
+/** The portal the skills run in, if the config has portals. */
+export const skillsPortal = (config: SuiteConfig) => config.portals?.find((p) => p.skills);
+
+function parsePortals(value: unknown, suite: string, services: ServiceConfig[]): PortalConfig[] | undefined {
+  if (value === undefined) return undefined;
+  if (!isObject(value) || !Object.keys(value).length) throw new Error("portals must be { <portal>: { hostname, skills, groups } }.");
+  const known = [...services.map((s) => s.name), `${suite}-ops-mcp`];
+  const seen = new Map<string, string>();
+  const portals = Object.entries(value).map(([name, p]): PortalConfig => {
+    if (!isObject(p)) throw new Error(`portals.${name} must be { hostname, skills, groups }.`);
+    const where = `portals.${name}`;
+    let hostname: string | undefined;
+    if (p.hostname !== undefined) {
+      hostname = text(p.hostname, `${where}.hostname`).toLowerCase();
+      if (!/^[a-z0-9.-]+\.[a-z]{2,}$/.test(hostname)) throw new Error(`${where}.hostname must be a hostname (authoring.example.com), not a URL.`);
+    }
+    if (!isObject(p.groups) || !Object.keys(p.groups).length) throw new Error(`${where}.groups must be { group: { service: [tool, ...] } }.`);
+    const groups = Object.fromEntries(Object.entries(p.groups).map(([group, byService]) => {
+      if (!isObject(byService)) throw new Error(`${where}.groups.${group} must be { service: [tool, ...] }.`);
+      return [group, Object.fromEntries(Object.entries(byService).map(([service, tools]) => {
+        if (!known.includes(service)) throw new Error(`${where}.groups.${group} names ${service}, which isn't a service in the ${suite} suite.`);
+        if (!Array.isArray(tools) || !tools.length) throw new Error(`${where}.groups.${group}.${service} must list at least one tool.`);
+        const list = tools.map((t, i) => text(t, `${where}.groups.${group}.${service}[${i}]`));
+        for (const tool of list) {
+          const before = seen.get(`${service} ${tool}`);
+          if (before) throw new Error(`${service}'s ${tool} is listed twice (${before} and ${name}.${group}): the portals share no tools.`);
+          seen.set(`${service} ${tool}`, `${name}.${group}`);
+        }
+        return [service, list];
+      }))];
+    })) as Record<string, Record<string, string[]>>;
+    return { name, ...(hostname ? { hostname } : {}), skills: p.skills === true, groups };
+  });
+  if (portals.filter((p) => p.skills).length !== 1) throw new Error(`Exactly one portal must have "skills": true: the one a working session uses.`);
+  const twice = portals.find((p, i) => p.hostname && portals.findIndex((o) => o.hostname === p.hostname) !== i);
+  if (twice) throw new Error(`Two portals have the hostname ${twice.hostname}.`);
+  return portals;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): SuiteConfig {

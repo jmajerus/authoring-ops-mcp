@@ -13,6 +13,7 @@ import { instructions, statusOf } from "../src/mcp.js";
 import { Poller } from "../src/poller.js";
 import { type ReadInstalled, parseInstalled } from "../src/installed.js";
 import { readHealth } from "../src/probes.js";
+import { type CloudflareGet, matchServers } from "../src/portals.js";
 import { serveHttp } from "../src/server.js";
 import { type SkillSet, describedServers, loadSkills, readSkillFile, skillSummary } from "../src/skills.js";
 import { Store } from "../src/store.js";
@@ -44,7 +45,7 @@ function skillsDir(toolsUsed: unknown = { "a-mcp": ["one"] }): string {
 
 
 /** A suite in which everything is as it should be; each test breaks one thing. */
-function world(skills?: SkillSet, readInstalled?: ReadInstalled, suite = config) {
+function world(skills?: SkillSet, readInstalled?: ReadInstalled, suite = config, cloudflare?: CloudflareGet) {
   const w = {
     now: new Date("2026-11-16T12:00:00Z"),
     listed: 0,
@@ -67,7 +68,7 @@ function world(skills?: SkillSet, readInstalled?: ReadInstalled, suite = config)
     tick(minutes: number) { w.now = new Date(w.now.getTime() + minutes * 60_000); },
   };
   const poller = new Poller(suite, new Store(), {
-    clock: () => w.now, skills, readInstalled: readInstalled ?? (async () => { throw new Error("no fork in this suite reads its commit"); }),
+    clock: () => w.now, skills, cloudflare, readInstalled: readInstalled ?? (async () => { throw new Error("no fork in this suite reads its commit"); }),
     github: async (p) => {
       w.githubCalls++;
       const body = w.github[p];
@@ -108,7 +109,7 @@ describe("config", () => {
     expect(shipped.subscribers?.lag_minutes).toBe(30);
     // A working session reaches every tool the skills call (the poll checks the vendored copy; this, the one in the repo).
     const used = JSON.parse(fs.readFileSync("skills/tools-used.json", "utf8")) as Record<string, string[]>;
-    for (const [service, tools] of Object.entries(used)) expect(shipped.session_tools?.core[service]).toEqual(expect.arrayContaining(tools));
+    for (const [service, tools] of Object.entries(used)) expect(shipped.portals?.find((p) => p.skills)?.groups.core[service]).toEqual(expect.arrayContaining(tools));
     expect(shipped.services.find((s) => s.name === "zotero-mcp")!.fork).toMatchObject({ installed: { ssh: expect.stringMatching(/@/) }, deploy_command: expect.any(String) });
   });
   it("takes where to read a fork's installed commit, and refuses the old deploy block", () => {
@@ -369,71 +370,116 @@ describe("skills", () => {
     expect(ids(await b.poller.poll())).toEqual(["skills:no-tool-list"]);
   });
 
-  it("checks the working session's tool list against the skills and the listings", async () => {
-    const withSession = (session: unknown) => parseConfig({ ...JSON.parse(JSON.stringify(config)), session_tools: session });
-    expect(() => withSession({ core: { "z-mcp": ["one"] } })).toThrow(/isn't a service/);
-    expect(() => withSession({ core: { "a-mcp": [] } })).toThrow(/at least one/);
-    expect(() => withSession({ core: { "a-mcp": ["one", "one"] } })).toThrow(/twice/);
-    expect(() => withSession({ core: { "a-mcp": ["one"] }, reading: { "a-mcp": ["one"] } })).toThrow(/a-mcp's one is listed twice \(session_tools.core and session_tools.reading\)/);
-    expect(() => withSession({ "a-mcp": ["one"] })).toThrow(/group/);
+  it("sorts every tool into one portal, and reports a tool in none, one gone, and one the skills can't reach", async () => {
+    const withPortals = (portals: unknown) => parseConfig({ ...JSON.parse(JSON.stringify(config)), portals });
+    const one = (groups: unknown, extra: Record<string, unknown> = {}) => ({ authoring: { skills: true, groups, ...extra } });
+    expect(() => withPortals(one({ core: { "z-mcp": ["one"] } }))).toThrow(/isn't a service/);
+    expect(() => withPortals(one({ core: { "a-mcp": [] } }))).toThrow(/at least one/);
+    expect(() => withPortals(one({ core: { "a-mcp": ["one"] } }, { hostname: "https://x.example/mcp" }))).toThrow(/a hostname/);
+    expect(() => withPortals({ ...one({ core: { "a-mcp": ["one"] } }), admin: { groups: { ops: { "a-mcp": ["one"] } } } })).toThrow(/a-mcp's one is listed twice \(authoring.core and admin.ops\): the portals share no tools/);
+    expect(() => withPortals({ admin: { groups: { ops: { "a-mcp": ["one"] } } } })).toThrow(/Exactly one portal/);
+    expect(() => parseConfig({ ...JSON.parse(JSON.stringify(config)), session_tools: {} })).toThrow(/now portals/);
 
-    // Everything fits: the skills' one, in either group; a listed tool; this server's own (no self row: what it serves).
-    const fits = world(loadSkills(skillsDir()), undefined, withSession({ core: { "b-mcp": ["three"], "test-ops-mcp": ["status", "get_skill"] }, reading: { "a-mcp": ["one"] } }));
-    const s = await fits.poller.poll();
-    expect(s.findings).toEqual([]);
-    expect(s.session_tools).toEqual({ core: 3, reading: 1 });
-    expect(statusOf(s)).toMatchObject({ session_tools: { core: 3, reading: 1 } });
-    expect(dashboardPage(s, "test", { admin: true, now: Date.parse("2026-11-16T12:00:00Z") })).toContain(`; 4 for a working session, <a href="/tools">by group</a>`);
-    expect(dashboardPage(s, "test", { now: Date.parse("2026-11-16T12:00:00Z") })).toContain(`<a class="card" href="/tools"><strong>7</strong><span class="s">tools · 4 for a working session</span><br><span class="pill up"><span class="dot"></span>session list fits</span></a>`);
-
-    // The skills' one left out, a tool its service doesn't list, and a listing that failed (nothing said about it).
-    const off = world(loadSkills(skillsDir()), undefined, withSession({ core: { "a-mcp": ["two"], "b-mcp": ["nope"], "test-ops-mcp": ["fetch"] }, reading: { "a-mcp": ["gone"] } }));
-    off.w.tools["http://b/mcp"] = new Error("HTTP 500");
-    expect((await off.poller.poll()).findings.filter((f) => f.id.startsWith("session-tools:")).map((f) => [f.id, f.fix]).sort()).toEqual([
-      ["session-tools:gone:a-mcp:gone", "test-ops-mcp (session_tools)"],
-      ["session-tools:gone:test-ops-mcp:fetch", "test-ops-mcp (session_tools)"],
-      ["session-tools:skill:a-mcp:one", "test-ops-mcp (session_tools); or me/skills, if the skills shouldn't need it"],
-    ]);
-  });
-
-  it("sorts every tool into the session's list or the other one, and reports one in neither", async () => {
-    const withLists = (session: unknown, other: unknown) => parseConfig({ ...JSON.parse(JSON.stringify(config)), session_tools: session, other_tools: other });
-    expect(() => withLists(undefined, { ops: { "a-mcp": ["two"] } })).toThrow(/needs a session_tools/);
-    expect(() => withLists({ core: { "a-mcp": ["one"] } }, { ops: { "a-mcp": ["one"] } })).toThrow(/a-mcp's one is listed twice \(session_tools.core and other_tools.ops\)/);
-
-    // a-mcp lists one and two, b-mcp three; this server (no self row) serves status and findings.
-    const sorted = world(undefined, undefined, withLists({ core: { "a-mcp": ["one"], "test-ops-mcp": ["status"] } }, { ops: { "a-mcp": ["two"], "test-ops-mcp": ["findings"] }, admin: { "b-mcp": ["three"] } }));
+    // a-mcp lists one and two, b-mcp three; this server (no self row, skills carried) serves status, findings, list_skills and get_skill.
+    const portals = {
+      authoring: { hostname: "authoring.example.com", skills: true, groups: { core: { "a-mcp": ["one"], "test-ops-mcp": ["status", "list_skills", "get_skill"] } } },
+      admin: { groups: { ops: { "a-mcp": ["two"], "test-ops-mcp": ["findings"] }, library: { "b-mcp": ["three"] } } },
+    };
+    const sorted = world(loadSkills(skillsDir()), undefined, withPortals(portals));
     const s = await sorted.poller.poll();
     expect(s.findings).toEqual([]);
-    expect(statusOf(s)).toMatchObject({ session_tools: { core: 2 }, other_tools: { ops: 2, admin: 1 } });
-    expect(dashboardPage(s, "test", { admin: true, now: Date.parse("2026-11-16T12:00:00Z") })).toContain(`; 2 for a working session and 3 for admin sessions, <a href="/tools">by group</a>`);
-    const lists = { session: sorted.poller.config.session_tools, other: sorted.poller.config.other_tools };
-    const page = toolsPage(s, "test", lists, { "a-mcp": ["one"] }, { now: Date.parse("2026-11-16T12:00:00Z") });
-    for (const shown of ["every tool sorted", `<strong>2</strong><span class="s">for a working session</span>`, `<strong>3</strong><span class="s">for admin sessions</span>`,
-      `<a href="#core">core</a>`, `<h2 id="ops">ops <span class="s">admin sessions · 2</span></h2>`,
+    expect(statusOf(s)).toMatchObject({ portals: [{ name: "authoring", hostname: "authoring.example.com", tools: 4, groups: { core: 4 } }, { name: "admin", tools: 3, groups: { ops: 2, library: 1 } }] });
+    expect(dashboardPage(s, "test", { admin: true, now: Date.parse("2026-11-16T12:00:00Z") })).toContain(`; 4 in the authoring portal and 3 in the admin portal, <a href="/tools">by group</a>`);
+    expect(dashboardPage(s, "test", { now: Date.parse("2026-11-16T12:00:00Z") })).toContain(`<a class="card" href="/tools"><strong>7</strong><span class="s">tools · 4 in the authoring portal</span><br><span class="pill up"><span class="dot"></span>every tool sorted</span></a>`);
+    const page = toolsPage(s, "test", sorted.poller.config.portals, { "a-mcp": ["one"] }, { now: Date.parse("2026-11-16T12:00:00Z") });
+    for (const shown of ["every tool sorted", `<strong>4</strong><span class="s">in the authoring portal</span>`, `<strong>3</strong><span class="s">in the admin portal</span>`,
+      `<a href="#core">core</a>`, `<h2 id="ops">ops <span class="s">admin portal · 2</span></h2>`,
       `<td><a href="https://a.example/">a</a></td><td><code>one</code></td><td>called by the skills</td>`,
-      `<td><a href="/services/b-mcp">b</a></td><td><code>three</code></td><td></td>`]) expect(page).toContain(shown);
+      `<td><a href="/services/b-mcp">b</a></td><td><code>three</code></td><td></td>`,
+      `<a href="https://authoring.example.com/">authoring.example.com</a>`, "not read: no Cloudflare token", "not created yet"]) expect(page).toContain(shown);
     expect(page).not.toContain("Not sorted");
     // A suite with no subscriber registry has no such tab, and no page behind it.
     const noRegistry = { ...s, subscribers: undefined };
     expect(subscribersPage(noRegistry, "test")).toBeUndefined();
     expect(dashboardPage(noRegistry, "test")).not.toContain(`href="/subscribers"`);
 
-    // b-mcp adds four, and drops three; a failed listing says nothing.
+    // b-mcp adds four and drops three; a failed listing says nothing.
     sorted.w.tools["http://b/mcp"] = ["four"];
     const changed = await sorted.poller.poll(true);
-    const after = toolsPage(changed, "test", lists, {}, { now: Date.parse("2026-11-16T12:00:00Z") });
+    const after = toolsPage(changed, "test", sorted.poller.config.portals, {}, { now: Date.parse("2026-11-16T12:00:00Z") });
     for (const shown of ["1 not listed by their service", "not listed by its service", `<h2 id="rest">Not sorted`, `<code>four</code>`]) expect(after).toContain(shown);
     expect(changed.findings.map((f) => [f.id, f.fix]).sort()).toEqual([
-      ["other-tools:gone:b-mcp:three", "test-ops-mcp (other_tools)"],
-      ["tools:unsorted:b-mcp:four", "test-ops-mcp (session_tools or other_tools)"],
+      ["portal-list:gone:admin:b-mcp:three", "test-ops-mcp (portals.admin)"],
+      ["tools:unsorted:b-mcp:four", "test-ops-mcp (portals)"],
     ]);
     sorted.w.tools["http://b/mcp"] = new Error("HTTP 500");
     expect(ids(await sorted.poller.poll(true))).toEqual(["down:b-mcp"]);
 
-    // Without other_tools, a tool in no list is nobody's business.
-    const loose = world(undefined, undefined, withLists({ core: { "a-mcp": ["one"] } }, undefined));
-    expect((await loose.poller.poll()).findings).toEqual([]);
+    // The skills call a-mcp's one, which only the admin portal has.
+    const astray = world(loadSkills(skillsDir()), undefined, withPortals({
+      authoring: { skills: true, groups: { core: { "test-ops-mcp": ["status", "list_skills", "get_skill", "findings"] } } },
+      admin: { groups: { ops: { "a-mcp": ["one", "two"], "b-mcp": ["three"] } } },
+    }));
+    expect((await astray.poller.poll()).findings.map((f) => [f.id, f.fix])).toEqual([
+      ["portal-list:skill:a-mcp:one", "test-ops-mcp (portals.authoring); or me/skills, if the skills shouldn't need it"],
+    ]);
+  });
+
+  it("reads each portal from Cloudflare and reports what it exposes against its list", async () => {
+    const portals = {
+      authoring: { hostname: "authoring.example.com", skills: true, groups: { core: { "a-mcp": ["one"], "test-ops-mcp": ["status", "findings"] } } },
+      admin: { hostname: "admin.example.com", groups: { ops: { "a-mcp": ["two"], "b-mcp": ["three"] } } },
+    };
+    const suite = parseConfig({ ...JSON.parse(JSON.stringify(config)), self: { portal_server: "suite" }, portals });
+    // Cloudflare: a-mcp is "a", b-mcp is found by hostname, this server is "suite"; "c" is no service of the suite.
+    const api: Record<string, unknown> = {
+      "/access/ai-controls/mcp/servers": [
+        { id: "a", tools: [{ name: "one" }, { name: "two" }] }, { id: "zot", hostname: "b.example" }, { id: "suite" }, { id: "c" },
+      ],
+      "/access/ai-controls/mcp/portals": [{ id: "p1", hostname: "authoring.example.com" }],
+      // The authoring portal: all of a's tools on (two too many), suite allowlisted to status alone, and c.
+      "/access/ai-controls/mcp/portals/p1": { servers: [
+        { server_id: "a", default_disabled: false, updated_tools: [] },
+        { server_id: "suite", default_disabled: true, updated_tools: [{ name: "status", enabled: true }] },
+        { server_id: "c" },
+      ] },
+    };
+    let calls = 0;
+    const get: CloudflareGet = async (path) => { calls++; const body = api[path]; if (body instanceof Error) throw body; return body; };
+    const fixed = parseConfig({ ...JSON.parse(JSON.stringify(config)), services: [config.services[0], { ...config.services[1], public: "https://b.example/" }].map((x) => JSON.parse(JSON.stringify(x))), self: { portal_server: "suite" }, portals });
+    expect([...matchServers(api["/access/ai-controls/mcp/servers"] as Record<string, unknown>[], [...fixed.services, { name: "test-ops-mcp", portal_server: "suite" }])])
+      .toEqual([["a", "a-mcp"], ["zot", "b-mcp"], ["suite", "test-ops-mcp"]]);
+
+    const { w, poller } = world(undefined, undefined, fixed, get);
+    const s = await poller.poll();
+    expect(s.findings.map((f) => [f.id, f.summary]).sort()).toEqual([
+      ["portal:extra:authoring:a-mcp", "The authoring portal exposes 1 of a-mcp's tools its list leaves out: two."],
+      ["portal:lacking:authoring:test-ops-mcp", "The authoring portal leaves out 1 of test-ops-mcp's tools its list has: findings."],
+      ["portal:missing:admin", "No Cloudflare portal has the hostname admin.example.com."],
+      ["portal:unmatched:authoring:c", "The authoring portal links a server, c, that matches no service in the suite."],
+    ]);
+    expect(s.findings.find((f) => f.id === "portal:extra:authoring:a-mcp")).toMatchObject({ fix: "the authoring portal's tool toggles", items: 1 });
+    expect(s.portals!.map((p) => [p.name, p.found])).toEqual([["authoring", true], ["admin", false]]);
+    const page = toolsPage(s, "test", poller.config.portals, {}, { now: w.now.getTime() });
+    for (const shown of ["3 out of step", "not found", "The authoring portal exposes 1 of a-mcp&#39;s tools its list leaves out: two."]) expect(page).toContain(shown);
+
+    // Hourly, or now on a poll by hand. Cloudflare's copy of a's tools going stale is news only after a sync would have caught it.
+    const before = calls;
+    w.tick(30);
+    await poller.poll();
+    expect(calls).toBe(before);
+    w.tools["http://a/mcp"] = ["one", "two", "new"];
+    await poller.poll(true);
+    expect(calls).toBeGreaterThan(before);
+    expect(ids(poller.snapshot!)).not.toContain("portal:stale:a-mcp");
+    w.tick(151);
+    expect((await poller.poll(true)).findings.find((f) => f.id === "portal:stale:a-mcp")).toMatchObject({ summary: "Cloudflare's copy of a-mcp's tools is out of date: it lacks new.", fix: "Cloudflare: Sync capabilities on a-mcp" });
+
+    // Cloudflare not answering is a finding after half an hour, with what it said kept for the LAN.
+    api["/access/ai-controls/mcp/servers"] = new Error("Cloudflare: HTTP 403, Authentication error");
+    await poller.poll(true);
+    w.tick(31);
+    expect((await poller.poll(true)).findings.find((f) => f.id === "source:portals")).toMatchObject({ detail: "Cloudflare: HTTP 403, Authentication error", fix: "CLOUDFLARE_PORTALS_TOKEN (read-only)" });
   });
 
   it("puts the suite's guidance in the instructions, and mentions skills only when there are some", () => {
@@ -784,6 +830,6 @@ describe("the server", () => {
     expect([ago("2026-11-16T11:59:50Z", now), ago("2026-11-16T11:15:00Z", now), ago("2026-11-16T07:00:00Z", now), ago("2026-11-09T12:00:00Z", now), ago(null, now)])
       .toEqual(["just now", "45 min", "5 h", "7 d", ""]);
     expect(dashboardPage(undefined, "x")).toContain("first poll");
-    for (const page of [toolsPage(undefined, "x", {}), skillsPage(undefined, "x"), subscribersPage(undefined, "x")!]) expect(page).toContain("first poll");
+    for (const page of [toolsPage(undefined, "x"), skillsPage(undefined, "x"), subscribersPage(undefined, "x")!]) expect(page).toContain("first poll");
   });
 });
