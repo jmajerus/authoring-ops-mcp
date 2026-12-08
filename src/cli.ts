@@ -5,7 +5,8 @@ import { statusOf } from "./mcp.js";
 import { Poller } from "./poller.js";
 import { readHealth } from "./probes.js";
 import { serveHttp, serveStdio } from "./server.js";
-import { type CloudflareGet, cloudflareGet } from "./portals.js";
+import { type PortalPlan, applyPortals, planPortals } from "./portal-apply.js";
+import { type CloudflareGet, cloudflareGet, cloudflarePut } from "./portals.js";
 import { loadSkills } from "./skills.js";
 import { Store } from "./store.js";
 
@@ -17,6 +18,9 @@ import { Store } from "./store.js";
  *   ops stdio      MCP over stdio, for local clients and tests.
  *   ops portals    Reads each portal from Cloudflare and prints what it exposes against its list in the suite
  *                  config. Reads only. --raw prints Cloudflare's answers as they came.
+ *   ops portals plan    What apply would change in each portal, tool by tool. Reads only.
+ *   ops portals apply   Sets each portal to its list, with CLOUDFLARE_PORTALS_WRITE_TOKEN (Zero Trust Edit), then
+ *                       checks it again. The write token stays on the machine it's run from: never deployed.
  *
  * With CLOUDFLARE_ACCOUNT_ID and a read-only CLOUDFLARE_PORTALS_TOKEN set, serve and status read the portals too.
  */
@@ -40,7 +44,7 @@ const cloudflare = (): CloudflareGet | undefined => {
 async function portals(raw: boolean) {
   const config: SuiteConfig = loadConfig();
   const get = cloudflare();
-  if (!get) throw new Error("Set CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_PORTALS_TOKEN (read-only: Access: Apps and Policies Read) in .env.");
+  if (!get) throw new Error("Set CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_PORTALS_TOKEN (read-only: Account: Zero Trust Read) in .env.");
   if (raw) {
     const servers = await get("/access/ai-controls/mcp/servers");
     const list = await get("/access/ai-controls/mcp/portals");
@@ -62,6 +66,49 @@ async function portals(raw: boolean) {
   console.log(`\n${sorted} of ${snapshot.tools_total} tools sorted into ${config.portals.length} portals.`);
 }
 
+const names = (tools: string[]) => tools.join(", ");
+
+/** One portal's plan, as lines to read before applying it. */
+function describe(plan: PortalPlan): string[] {
+  const head = `${plan.name} (${plan.hostname})`;
+  if (!plan.id) return [`${head}: NOT FOUND in Cloudflare: create a portal with this hostname first.`];
+  const lines = [`${head}: ${plan.changed ? `${plan.changes.length} server${plan.changes.length === 1 ? "" : "s"} to change` : "matches its list"}`];
+  for (const c of plan.changes) {
+    const what = c.link === "add" ? "+ link" : c.link === "remove" ? "- unlink" : "  ";
+    lines.push(`  ${what} ${c.service} (${c.server_id})`);
+    if (c.show.length) lines.push(`      show ${c.show.length}: ${names(c.show)}`);
+    if (c.hide.length) lines.push(`      hide ${c.hide.length}: ${names(c.hide)}`);
+    if (c.unsynced.length) lines.push(`      not synced by Cloudflare yet, shown once it is: ${names(c.unsynced)}`);
+  }
+  if (plan.changed && !plan.changes.length) lines.push("  The same tools, set as an allowlist: a tool a server adds later stays hidden until a list takes it.");
+  for (const service of plan.no_server) lines.push(`  ! ${service} has no Cloudflare server: add it under MCP servers in the dashboard, then plan again.`);
+  return lines;
+}
+
+/** Plans each portal, and with apply, sets it and checks it again. */
+async function portalsPlan(apply: boolean) {
+  const config: SuiteConfig = loadConfig();
+  if (!config.portals) throw new Error("The suite config has no portals.");
+  const account = process.env.CLOUDFLARE_ACCOUNT_ID?.trim();
+  const token = (apply ? process.env.CLOUDFLARE_PORTALS_WRITE_TOKEN : process.env.CLOUDFLARE_PORTALS_WRITE_TOKEN ?? process.env.CLOUDFLARE_PORTALS_TOKEN)?.trim();
+  if (!account || !token) throw new Error(apply
+    ? "Set CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_PORTALS_WRITE_TOKEN (Account: Zero Trust Edit) in .env."
+    : "Set CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_PORTALS_TOKEN (Account: Zero Trust Read) in .env.");
+  const services = [...config.services, { name: `${config.suite}-ops-mcp`, ...(config.self?.portal_server ? { portal_server: config.self.portal_server } : {}) }];
+  const plans = await planPortals(config.portals, services, cloudflareGet(account, token));
+  console.log(plans.flatMap((p) => ["", ...describe(p)]).join("\n"));
+  const changing = plans.filter((p) => p.changed);
+  if (!changing.length) return console.log("\nNothing to change.");
+  if (plans.some((p) => p.no_server.length)) console.log("\nA service has no Cloudflare server: apply sets the rest, and plan again once it's added.");
+  if (!apply) return console.log(`\n${changing.length} portal${changing.length === 1 ? "" : "s"} to change. npm run portals -- apply sets ${changing.length === 1 ? "it" : "them"}.`);
+  console.log("");
+  await applyPortals(plans, cloudflarePut(account, token), (p) => console.log(`Set the ${p.name} portal.`));
+  const again = await planPortals(config.portals, services, cloudflareGet(account, token));
+  const left = again.filter((p) => p.changed);
+  if (left.length) { process.exitCode = 1; return console.log(`\nStill out of step after applying:${left.flatMap((p) => ["", ...describe(p)]).join("\n")}`); }
+  console.log("Checked again: every portal matches its list. A client sees the change when it reconnects.");
+}
+
 const commands: Record<string, () => unknown> = {
   serve: async () => {
     const poller = new Poller(loadConfig(), new Store(stateFile()), { skills: skills(), deployed: deployed(), cloudflare: cloudflare() });
@@ -73,7 +120,7 @@ const commands: Record<string, () => unknown> = {
     console.log(JSON.stringify({ ...statusOf(snapshot), findings: snapshot.findings }, null, 2));
   },
   stdio: () => serveStdio(new Poller(loadConfig(), new Store(), { skills: skills() })),
-  portals: () => portals(process.argv.includes("--raw")),
+  portals: () => process.argv[3] === "plan" || process.argv[3] === "apply" ? portalsPlan(process.argv[3] === "apply") : portals(process.argv.includes("--raw")),
 };
 
 const command = process.argv[2];

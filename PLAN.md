@@ -74,7 +74,7 @@ all of these except papers' eight intake tools and provenance's one.
 | Do works, keys, quotes, and anchors agree between services? | holdings-mcp | stays: those checks need holdings' mirror |
 | A service's own state (intake, uploads, jobs) | each service's admin UI | ops-mcp links to it |
 | Skill text, examples, `check-draft`, and the list of tools the skills call (`tools-used.json`) | authoring-skills | see "Guidance and skills" |
-| Portal configuration (servers, tool toggles, Code Mode) | Cloudflare dashboard | the suite config says which portal each tool belongs in; ops-mcp reads each portal with a read-only token and reports where it differs. The server never changes a portal |
+| Portal configuration (servers, tool toggles, Code Mode) | Cloudflare dashboard | the suite config says which portal each tool belongs in; ops-mcp reads each portal with a read-only token and reports where it differs. The server never changes a portal; `npm run portals -- plan|apply`, run by hand with a write token, sets them |
 | Proxmox: containers, disks, restarts | the user | see "Not in scope" |
 
 holdings-mcp's checks are read from its `GET /api/checks`, not run twice.
@@ -210,7 +210,7 @@ The two skill tools are registered only when the release carries skills.
   `npm run deploy`.
 - Anything destructive on Proxmox. If the dashboard ever shows host data (container up, disk use),
   it reads it through a read-only API token, and the user acts on it.
-- Changing portal settings from the server. A command run by hand may apply the suite config's lists (planned: `npm run portals -- plan|apply`, with its own token that can write); the server only reads.
+- Changing portal settings from the server. `npm run portals -- plan|apply`, run by hand with its own token that can write, applies the suite config's lists; the server only reads.
 - Replacing each service's own admin UI.
 
 ## Order of work
@@ -251,8 +251,9 @@ The two skill tools are registered only when the release carries skills.
   `core` (the skills' tools and a few more) and 17 `reading` (lookups no skill calls yet). `authoring-ext` holds the other
   59, grouped by why a writing session goes without them, and is added beside `authoring`, never used alone.
   Cloudflare supports this: tools are turned on per portal (each server's link to a portal has its own
-  `default_disabled` and `updated_tools`), and its API reads and writes them. Next: read both portals with a
-  read-only token (built), apply the lists by hand (`plan`/`apply`). `authoring-ext` was created on 2026-12-08, with no tools yet.
+  `default_disabled` and `updated_tools`), and its API reads and writes them. Both are read with a
+  read-only token, and `npm run portals -- plan|apply` sets them by hand (both built 2026-12-08). `authoring-ext` was
+  created on 2026-12-08, with no tools yet.
 - **Alerts**: dashboard only, or also a push (email, ntfy) when a service has been down for N minutes?
   Nothing watches this server either: if it's down, the dashboard is.
 - **Concept Clusters**: it appears as a subscriber, and a finding about it names `concept-clusters` as the

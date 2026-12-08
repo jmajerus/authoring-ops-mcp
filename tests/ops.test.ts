@@ -13,6 +13,7 @@ import { instructions, statusOf } from "../src/mcp.js";
 import { Poller } from "../src/poller.js";
 import { type ReadInstalled, parseInstalled } from "../src/installed.js";
 import { readHealth } from "../src/probes.js";
+import { applyPortals, planPortals } from "../src/portal-apply.js";
 import { type CloudflareGet, matchServers } from "../src/portals.js";
 import { serveHttp } from "../src/server.js";
 import { type SkillSet, describedServers, loadSkills, readSkillFile, skillSummary } from "../src/skills.js";
@@ -480,6 +481,58 @@ describe("skills", () => {
     await poller.poll(true);
     w.tick(31);
     expect((await poller.poll(true)).findings.find((f) => f.id === "source:portals")).toMatchObject({ detail: "Cloudflare: HTTP 403, Authentication error", fix: "CLOUDFLARE_PORTALS_TOKEN (read-only)" });
+  });
+
+  it("plans each portal as an allowlist of its list, and applies the one that only adds first", async () => {
+    const portals = {
+      authoring: { hostname: "authoring.example.com", skills: true, groups: { core: { "a-mcp": ["one"], "test-ops-mcp": ["status", "findings"] } } },
+      ext: { hostname: "ext.example.com", groups: { more: { "a-mcp": ["two"], "b-mcp": ["three", "four"] } } },
+    };
+    const suite = parseConfig({ ...JSON.parse(JSON.stringify(config)), self: { portal_server: "suite" }, portals });
+    const services = [...suite.services, { name: "test-ops-mcp", portal_server: "suite" }];
+    const api: Record<string, unknown> = {
+      "/access/ai-controls/mcp/servers": [
+        { id: "a", tools: [{ name: "one" }, { name: "two" }], prompts: [{ name: "p" }] },
+        { id: "b", tools: [{ name: "three" }] }, { id: "suite", tools: [{ name: "status" }, { name: "findings" }] }, { id: "c" },
+      ],
+      "/access/ai-controls/mcp/portals": [{ id: "p1", hostname: "authoring.example.com" }, { id: "p2", hostname: "ext.example.com" }],
+      // authoring: all of a on (two too many, one aliased), b linked though its list is in ext, suite allowlisted to status, and c.
+      "/access/ai-controls/mcp/portals/p1": { id: "p1", name: "Authoring", hostname: "authoring.example.com", description: null, code_mode: "opt_in", allow_code_mode: true, created_at: "x", servers: [
+        { server_id: "a", on_behalf: true, default_disabled: false, updated_tools: [{ name: "one", enabled: true, alias: "uno", server_enabled: true }], status: "ready" },
+        { server_id: "b", default_disabled: false },
+        { server_id: "suite", default_disabled: true, updated_tools: [{ name: "status", enabled: true }] },
+        { server_id: "c", default_disabled: false, updated_tools: [{ name: "x", enabled: false }] },
+      ] },
+      "/access/ai-controls/mcp/portals/p2": { id: "p2", name: "Ext", hostname: "ext.example.com", servers: [] },
+    };
+    const get: CloudflareGet = async (path) => api[path];
+    const plans = await planPortals(suite.portals!, services, get);
+
+    expect(plans.map((p) => [p.name, p.changed, p.no_server])).toEqual([["authoring", true, []], ["ext", true, []]]);
+    expect(plans[0].changes).toEqual([
+      { service: "a-mcp", server_id: "a", show: [], hide: ["two"], unsynced: [] },
+      { service: "b-mcp", server_id: "b", link: "remove", show: [], hide: ["three"], unsynced: [] },
+      { service: "test-ops-mcp", server_id: "suite", show: ["findings"], hide: [], unsynced: [] },
+    ]);
+    expect(plans[0].body).toEqual({ name: "Authoring", hostname: "authoring.example.com", code_mode: "opt_in", servers: [
+      // Its alias, on_behalf and prompts kept; every tool named, so one added later stays hidden.
+      { server_id: "a", on_behalf: true, default_disabled: true, updated_tools: [{ name: "one", enabled: true, alias: "uno" }, { name: "two", enabled: false }], updated_prompts: [{ name: "p", enabled: true }] },
+      { server_id: "suite", on_behalf: false, default_disabled: true, updated_tools: [{ name: "status", enabled: true }, { name: "findings", enabled: true }], updated_prompts: [] },
+      // No part of the suite: left as it was.
+      { server_id: "c", default_disabled: false, updated_tools: [{ name: "x", enabled: false }] },
+    ] });
+    // Newly linked: its prompts hidden, and a tool Cloudflare hasn't synced yet named, to show once it has.
+    expect(plans[1].changes).toEqual([
+      { service: "a-mcp", server_id: "a", link: "add", show: ["two"], hide: [], unsynced: [] },
+      { service: "b-mcp", server_id: "b", link: "add", show: ["three", "four"], hide: [], unsynced: ["four"] },
+    ]);
+    expect((plans[1].body!.servers as { updated_prompts: unknown }[])[0].updated_prompts).toEqual([{ name: "p", enabled: false }]);
+
+    const puts: string[] = [];
+    await applyPortals(plans, async (path, body) => { puts.push(path); api[path] = body; });
+    expect(puts).toEqual(["/access/ai-controls/mcp/portals/p2", "/access/ai-controls/mcp/portals/p1"]);
+    // Applied, the plan is empty.
+    expect((await planPortals(suite.portals!, services, get)).map((p) => [p.changed, p.changes.length])).toEqual([[false, 0], [false, 1]]);
   });
 
   it("puts the suite's guidance in the instructions, and mentions skills only when there are some", () => {

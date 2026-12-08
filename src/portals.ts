@@ -11,19 +11,30 @@ import type { PortalConfig, ServiceConfig } from "./config.js";
  */
 
 export type CloudflareGet = (path: string) => Promise<unknown>;
+export type CloudflarePut = (path: string, body: unknown) => Promise<unknown>;
 
-/** GET an account's API path (`/access/ai-controls/mcp/portals`), unwrapping Cloudflare's envelope. Errors say
- *  what Cloudflare said, never the token. */
-export function cloudflareGet(account: string, token: string): CloudflareGet {
-  return async (path) => {
+/** A request to an account's API path (`/access/ai-controls/mcp/portals`), unwrapping Cloudflare's envelope.
+ *  Errors say what Cloudflare said, never the token. */
+function cloudflareRequest(account: string, token: string, method: "GET" | "PUT", path: string, body?: unknown) {
+  return (async () => {
     const response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(account)}${path}`, {
-      headers: { authorization: `Bearer ${token}`, accept: "application/json" }, signal: AbortSignal.timeout(10_000),
+      method, signal: AbortSignal.timeout(method === "GET" ? 10_000 : 30_000),
+      headers: { authorization: `Bearer ${token}`, accept: "application/json", ...(body === undefined ? {} : { "content-type": "application/json" }) },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
-    let body: { success?: boolean; result?: unknown; errors?: { message?: string }[] } | undefined;
-    try { body = await response.json() as typeof body; } catch { /* reported below */ }
-    if (!response.ok || !body?.success) throw new Error(`Cloudflare: HTTP ${response.status}${body?.errors?.[0]?.message ? `, ${body.errors[0].message}` : ""}`);
-    return body.result;
-  };
+    let answer: { success?: boolean; result?: unknown; errors?: { message?: string }[] } | undefined;
+    try { answer = await response.json() as typeof answer; } catch { /* reported below */ }
+    if (!response.ok || !answer?.success) throw new Error(`Cloudflare: HTTP ${response.status}${answer?.errors?.[0]?.message ? `, ${answer.errors[0].message}` : ""}`);
+    return answer.result;
+  })();
+}
+
+export function cloudflareGet(account: string, token: string): CloudflareGet {
+  return (path) => cloudflareRequest(account, token, "GET", path);
+}
+
+export function cloudflarePut(account: string, token: string): CloudflarePut {
+  return (path, body) => cloudflareRequest(account, token, "PUT", path, body);
 }
 
 /** One configured portal, as Cloudflare has it. */
@@ -47,16 +58,16 @@ export interface PortalsState {
   checked_at: string;
 }
 
-const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
-const list = (v: unknown): Record<string, unknown>[] => (Array.isArray(v) ? v.filter(isObject) : []);
-const str = (v: unknown) => (typeof v === "string" && v ? v : undefined);
-const hostOf = (v: unknown) => {
+export const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+export const list = (v: unknown): Record<string, unknown>[] => (Array.isArray(v) ? v.filter(isObject) : []);
+export const str = (v: unknown) => (typeof v === "string" && v ? v : undefined);
+export const hostOf = (v: unknown) => {
   const s = str(v);
   if (!s) return undefined;
   try { return new URL(s.includes("://") ? s : `https://${s}`).hostname.toLowerCase(); } catch { return undefined; }
 };
 /** A tool list as Cloudflare might give it: names, or objects with a name. */
-const toolNames = (v: unknown): string[] | undefined =>
+export const toolNames = (v: unknown): string[] | undefined =>
   Array.isArray(v) ? v.map((t) => (typeof t === "string" ? t : isObject(t) ? str(t.name) : undefined)).filter((t): t is string => !!t) : undefined;
 
 /**
