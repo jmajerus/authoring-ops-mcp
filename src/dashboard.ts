@@ -37,6 +37,18 @@ const link = (url: string | undefined, label: string) => (url && /^https?:\/\//.
 /** The portal's web page: the config names its MCP address, which a browser can't use. */
 const site = (url: string) => { try { return new URL("/", url).href; } catch { return undefined; } };
 const portalLink = (url: string) => `${link(site(url), new URL(url).host)} <span class="s">(MCP at <code>${esc(url)}</code>)</span>`;
+/**
+ * The portals the suite's tools are served through, the one with the skills first. The public page only names them,
+ * each linked to its web page; the LAN and admin pages give each one's MCP address. With no portals in the config, its
+ * one portal, the same way.
+ */
+const portalsAbout = (s: Snapshot, inside: boolean) => {
+  const named = (s.portals ?? []).filter((p) => p.hostname).sort((a, b) => Number(b.skills) - Number(a.skills));
+  if (!named.length) return s.portal ? `<p class="s">Portal: ${inside ? portalLink(s.portal) : link(site(s.portal), new URL(s.portal).host)}</p>` : "";
+  const role = (p: PortalRow) => (named.length > 1 ? (p.skills ? ", the one every session has" : ", added beside it") : "");
+  if (!inside) return `<p class="s">Portals: ${named.map((p) => link(`https://${p.hostname}/`, p.name)).join(" · ")}</p>`;
+  return `<p class="s">Portals: ${named.map((p) => `<strong>${esc(p.name)}</strong> at <code>${esc(`https://${p.hostname}/mcp`)}</code>${role(p)}`).join("; ")}.</p>`;
+};
 /** "Polled 3 min ago.", or "Polled just now." */
 const polled = (iso: string, now: number) => `Polled ${time(iso, now)}${ago(iso, now) === "just now" ? "" : " ago"}.`;
 const time = (iso: string | null | undefined, now: number) => (iso ? `<span title="${esc(iso)}">${esc(ago(iso, now))}</span>` : "");
@@ -463,12 +475,13 @@ ${skillsSection(s)}`
     : tabCards(s);
   return `${top(`${suite} ops${admin ? " admin" : ""}`, tab, s, lan || admin)}
 <h1>${esc(s.suite)} suite${admin ? " admin" : ""} ${overall}</h1>
-<p class="s">${polled(s.polled_at, now)} ${s.portal ? `Portal: ${portalLink(s.portal)}. ` : ""}Reloads every minute. This page reads and reports; it changes nothing.</p>
+<p class="s">${polled(s.polled_at, now)} Reloads every minute.</p>
+${portalsAbout(s, lan || admin)}
 ${admin ? adminSection(s, options.worklist) : ""}
 <h2>Services</h2>
 ${servicesTable(s, now, admin, lan)}
 ${s.uptime && (lan || admin) ? `<p class="s">Response times and alerts: ${link(s.uptime, "Gatus")}, which checks each service's <code>/health</code> every minute; a service's 24h badge opens its history.</p>` : ""}
 ${rest}
-<p class="s" style="margin-top:32px">${esc(s.suite)}-ops-mcp ${VERSION}${admin ? ` · <a href="/api/status">/api/status</a> · <a href="/health">/health</a>` : ""}</p>
+<p class="s" style="margin-top:32px">${esc(s.suite)}-ops-mcp ${VERSION} reads and reports; it changes nothing${admin ? ` · <a href="/api/status">/api/status</a> · <a href="/health">/health</a>` : ""}</p>
 </body></html>`;
 }

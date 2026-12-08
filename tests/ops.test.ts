@@ -754,9 +754,10 @@ describe("the server", () => {
       // From the LAN each count opens the page that lists those findings: the check's worklist, or the admin page.
       for (const href of ["http://h/worklist", "http://a.localdomain/admin"]) expect(lanHome).toContain(`<a href="${href}"><span class="pill stale"><span class="dot"></span>1 needs attention</span></a>`);
       expect(open).toContain(`<a href="https://a.example/">a-mcp</a>`);
-      // The portal's web page, not its MCP address, which a browser can't open.
+      // The public page gives no MCP address. The LAN page gives it.
       expect(open).toContain(`<a href="https://portal.example/">portal.example</a>`);
-      expect(open).not.toContain(`href="https://portal.example/mcp"`);
+      expect(open).not.toContain("portal.example/mcp");
+      expect(lanHome).toContain(`<code>https://portal.example/mcp</code>`);
       expect((await fetch(`${base}/`, { headers: { "cf-ray": "x", "cf-access-jwt-assertion": "forged" } })).status).toBe(503);
       expect((await fetch(`${base}/`, { method: "POST", headers: { "cf-ray": "x" } })).status).toBe(405);
 
