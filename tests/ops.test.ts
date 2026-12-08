@@ -570,6 +570,23 @@ describe("skills", () => {
     expect((await planPortals(suite.portals!, services, get)).map((p) => [p.changed, p.changes.length])).toEqual([[false, 0], [false, 1]]);
   });
 
+  it("links Uptime Kuma from the LAN pages: each service with a monitor, and the response times overall", async () => {
+    const withUptime = (uptime: unknown) => parseConfig({ ...JSON.parse(JSON.stringify(config)), uptime });
+    expect(() => withUptime({ url: "http://kuma:3001", monitors: { "z-mcp": 1 } })).toThrow(/isn't a service/);
+    expect(() => withUptime({ url: "http://kuma:3001", monitors: { "a-mcp": "1" } })).toThrow(/a monitor id/);
+    expect(() => withUptime({ monitors: {} })).toThrow(/uptime.url/);
+    const suite = withUptime({ url: "http://kuma:3001/", monitors: { "a-mcp": 4 } });
+    const s = await world(undefined, undefined, suite).poller.poll();
+    expect(s.services.map((v) => [v.name, v.uptime])).toEqual([["a-mcp", "http://kuma:3001/dashboard/4"], ["b-mcp", undefined]]);
+    const now = Date.parse("2026-11-16T12:00:00Z");
+    expect(dashboardPage(s, "test", { admin: true, now })).toContain(`<a href="http://kuma:3001/dashboard/4">uptime</a>`);
+    expect(dashboardPage(s, "test", { lan: true, now })).toContain(`Response times and alerts: <a href="http://kuma:3001">Uptime Kuma</a>, each service's from its <em>uptime</em> link on the admin page.`);
+    expect(servicePage(s, "a-mcp", [], now, true)).toContain(`<a href="http://kuma:3001/dashboard/4">its Uptime Kuma monitor</a>`);
+    // Off the LAN, Kuma's LAN address shows nowhere.
+    for (const page of [dashboardPage(s, "test", { now }), servicePage(s, "a-mcp", [], now)!]) expect(page).not.toContain("kuma:3001");
+    expect(JSON.stringify(statusOf(s))).not.toContain("kuma");
+  });
+
   it("puts the suite's guidance in the instructions, and mentions skills only when there are some", () => {
     const withSkills = instructions(world(loadSkills(skillsDir())).poller);
     expect(withSkills).toContain("Start a lookup at a-mcp.");

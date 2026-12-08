@@ -92,5 +92,6 @@
   "skills": {
     "repo": "jmajerus/authoring-skills",
     "ref": "v0.2.2"
-  }
+  },
+  "uptime": { "url": "http://uptimekuma.localdomain:3001", "monitors": {} }
 }

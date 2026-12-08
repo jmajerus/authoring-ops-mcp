@@ -60,6 +60,12 @@ subscribers and checks are read; the routing lines in the instructions (`guidanc
 
 Keep the guidance short: the portal joins every server's instructions and cuts the whole off at a length.
 
+Response times and alerts are Uptime Kuma's, not this server's: `uptime` gives its address and each service's
+monitor id (`{ "url": "http://uptimekuma.localdomain:3001", "monitors": { "corpus-mcp": 3 } }`, the id from the
+monitor's `/dashboard/<id>` address). This server never reads it; on the LAN its pages link it: the Overview to
+Kuma, the admin page's services table to each monitor (`uptime`, beside `admin`), and each service's page to
+its own. Off the LAN, Kuma's address shows nowhere. A service without a monitor id just has no link.
+
 Every tool the suite lists belongs to exactly one portal (`portals`), each in named groups by service. The
 portals share no tools: a client adds a portal to get its tools, and never gets one twice.
 

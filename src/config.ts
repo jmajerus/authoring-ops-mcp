@@ -65,6 +65,15 @@ export interface SuiteConfig {
   guidance: string[];
   /** This server's own row in the services list: its repository, public page, and admin page. Unset: no row. */
   self?: { repo?: string; public?: string; admin?: string; portal_server?: string };
+  /** Uptime Kuma, which keeps each service's response times and sends alerts: its address, and each service's
+   *  monitor id (from the monitor's address, /dashboard/<id>). Linked from the pages on the LAN; never read. */
+  uptime?: { url: string; monitors: Record<string, number> };
+}
+
+/** A service's Uptime Kuma monitor page, when the config names one. */
+export function uptimeLink(config: SuiteConfig, service: string): string | undefined {
+  const id = config.uptime?.monitors[service];
+  return config.uptime && id !== undefined ? `${config.uptime.url}/dashboard/${id}` : undefined;
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -158,7 +167,23 @@ export function parseConfig(raw: unknown): SuiteConfig {
       ...(raw.self.portal_server !== undefined ? { portal_server: text(raw.self.portal_server, "self.portal_server") } : {}),
     } } : {}),
     guidance: Array.isArray(raw.guidance) ? raw.guidance.map((line, i) => text(line, `guidance[${i}]`)) : [],
+    ...(raw.uptime !== undefined ? { uptime: parseUptime(raw.uptime, [...services.map((x) => x.name), `${suite}-ops-mcp`]) } : {}),
   };
+}
+
+function parseUptime(raw: unknown, known: string[]): { url: string; monitors: Record<string, number> } {
+  if (!isObject(raw)) throw new Error("uptime must be { url, monitors }.");
+  const url = httpUrl(raw.url, "uptime.url", true).replace(/\/+$/, "");
+  const monitors: Record<string, number> = {};
+  if (raw.monitors !== undefined) {
+    if (!isObject(raw.monitors)) throw new Error("uptime.monitors must map a service's name to its monitor id.");
+    for (const [name, id] of Object.entries(raw.monitors)) {
+      if (!known.includes(name)) throw new Error(`uptime.monitors.${name} isn't a service of the suite.`);
+      if (!Number.isInteger(id) || (id as number) < 1) throw new Error(`uptime.monitors.${name} must be a monitor id, a whole number (from /dashboard/<id>).`);
+      monitors[name] = id as number;
+    }
+  }
+  return { url, monitors };
 }
 
 /** Groups of tools as one list by service, whatever group each tool is in. */

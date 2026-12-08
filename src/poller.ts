@@ -1,4 +1,4 @@
-import type { ServiceConfig, SuiteConfig } from "./config.js";
+import { type ServiceConfig, type SuiteConfig, uptimeLink } from "./config.js";
 import { type Finding, type ServiceState, findFindings, ownToolNames, toolGroupCounts, toolsTotal } from "./findings.js";
 import {
   type ChecksState, type Deployed, type FetchJson, type ListTools, type StatsState, type SubscribersState, type ToolsState,
@@ -26,6 +26,8 @@ export interface Snapshot {
   portals?: PortalRow[];
   /** When the portals were last read from Cloudflare, and whether that worked. Absent without a token. */
   portals_read?: { ok: boolean; checked_at: string };
+  /** Uptime Kuma's address, for the LAN pages' link to response times and alerts. */
+  uptime?: string;
   skills?: { version: SkillsVersion; names: string[]; tools_checked: number; list: SkillRow[] };
   findings: Finding[];
 }
@@ -180,7 +182,7 @@ export class Poller {
       const admin = health?.admin ?? service.admin;
       return {
         name: service.name, third_party: service.third_party, up, since: this.store.since(service.name, up, at),
-        ...(service.repo ? { repo: service.repo } : {}), ...(admin ? { admin } : {}),
+        ...(service.repo ? { repo: service.repo } : {}), ...(admin ? { admin } : {}), ...(uptimeLink(config, service.name) ? { uptime: uptimeLink(config, service.name) } : {}),
         ...(service.public ? { public: service.public } : {}), ...(service.upstream ? { upstream: service.upstream } : {}), ...(fork ? { fork } : {}), ...(stats ? { stats: { ...stats, owner: service.stats!.owner } } : {}), ...(health ? { health } : {}), ...(tools ? { tools } : {}),
       };
     });
@@ -191,7 +193,7 @@ export class Poller {
     const findings = findFindings(config, services, subscribers, checks, this.store, at, this.skills, portals);
     this.store.save();
     this.snapshot = {
-      suite: config.suite, ...(config.portal ? { portal: config.portal } : {}), polled_at: at, services,
+      suite: config.suite, ...(config.portal ? { portal: config.portal } : {}), polled_at: at, services, ...(config.uptime ? { uptime: config.uptime.url } : {}),
       ...(subscribers ? { subscribers } : {}), ...(checks ? { checks } : {}),
       tools_total: toolsTotal(services, this.skills, !!config.self), ...(config.tool_budget !== undefined ? { tool_budget: config.tool_budget } : {}),
       ...(config.portals ? { portals: config.portals.map((p): PortalRow => {
@@ -255,7 +257,7 @@ export class Poller {
     const deployed = this.deployed();
     return {
       name, third_party: false, up: true, since: this.store.since(name, true, at),
-      ...(self!.repo ? { repo: self!.repo } : {}), ...(self!.admin ? { admin: self!.admin } : {}), ...(self!.public ? { public: self!.public } : {}),
+      ...(self!.repo ? { repo: self!.repo } : {}), ...(self!.admin ? { admin: self!.admin } : {}), ...(uptimeLink(this.config, name) ? { uptime: uptimeLink(this.config, name) } : {}), ...(self!.public ? { public: self!.public } : {}),
       health: { ok: true, version: VERSION, ...(deployed ? { deployed } : {}), checked_at: at },
       tools: {
         ok: true, names: ownToolNames(this.skills), version: VERSION, checked_at: at, ok_at: at,

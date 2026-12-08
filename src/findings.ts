@@ -14,6 +14,8 @@ export interface ServiceState {
   name: string;
   repo?: string;
   admin?: string;
+  /** Its Uptime Kuma monitor page: response times and alerts. LAN only. */
+  uptime?: string;
   public?: string;
   upstream?: string;
   fork?: ForkState;
