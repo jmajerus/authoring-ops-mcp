@@ -125,7 +125,7 @@ Status pills say what state something is in. The page has no buttons, because it
 
 | Tool | Returns |
 |---|---|
-| `status` | one row per service: up/down and since when, version, deployed commit and branch, tools; each subscriber's lag; the skills' ref; the tool total; the count of open findings |
+| `status` | one row per service: up/down and since when, version, deployed commit and branch, tools; each subscriber's lag; the skills' ref; the tool total; each open finding in a line, with who owns the fix |
 | `findings` | open findings, each with its severity, who owns the fix, and when it was first seen |
 | `list_skills` | each skill's name, description, and files, and the ref they come from |
 | `get_skill` | a skill's `SKILL.md`, or another of its files, as text |

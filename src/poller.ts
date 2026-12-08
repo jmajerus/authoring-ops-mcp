@@ -6,6 +6,7 @@ import {
 } from "./probes.js";
 import { type ForkState, type GitHubGet, type Installed, githubGet, githubRepo, probeFork } from "./github.js";
 import { type ReadInstalled, sshInstalled } from "./installed.js";
+import { instructionsFor, ownDescriptions } from "./mcp.js";
 import { type CloudflareGet, type PortalsState, readPortals } from "./portals.js";
 import { type SkillSet, type SkillsVersion, describedServers, skillSummary } from "./skills.js";
 import type { Store } from "./store.js";
@@ -256,7 +257,10 @@ export class Poller {
       name, third_party: false, up: true, since: this.store.since(name, true, at),
       ...(self!.repo ? { repo: self!.repo } : {}), ...(self!.admin ? { admin: self!.admin } : {}), ...(self!.public ? { public: self!.public } : {}),
       health: { ok: true, version: VERSION, ...(deployed ? { deployed } : {}), checked_at: at },
-      tools: { ok: true, names: ownToolNames(this.skills), version: VERSION, checked_at: at, ok_at: at },
+      tools: {
+        ok: true, names: ownToolNames(this.skills), version: VERSION, checked_at: at, ok_at: at,
+        descriptions: ownDescriptions(this.config, !!this.skills), instructions: instructionsFor(this.config, !!this.skills),
+      },
     };
   }
 }

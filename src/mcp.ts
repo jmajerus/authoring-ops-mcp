@@ -1,6 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
+import { type SuiteConfig, portalOf, skillsPortal } from "./config.js";
 import type { Poller, Snapshot } from "./poller.js";
 import { SkillError, readSkillFile, versionLabel } from "./skills.js";
 
@@ -8,17 +9,40 @@ export { VERSION } from "./version.js";
 import { VERSION } from "./version.js";
 
 /**
+ * How this server's text names one of its own tools: plainly when a client of the skills' portal has it, and with
+ * the portal it's in when only another portal does, so a client without that portal reads it as optional.
+ */
+function named(config: SuiteConfig, tool: string): string {
+  const home = skillsPortal(config);
+  const portal = portalOf(config, `${config.suite}-ops-mcp`, tool);
+  return home && portal && portal !== home ? `${tool} (in the ${portal.name} portal)` : tool;
+}
+
+/**
  * Short on purpose: the portal joins every server's instructions and cuts the result off at a length, so each
  * sentence here costs another server one. The suite's own routing comes from its config (guidance).
  */
-export function instructions(poller: Poller): string {
-  const { suite, guidance } = poller.config;
+export function instructionsFor(config: SuiteConfig, skills: boolean): string {
   return [
-    `The front door to the ${suite} suite: which server does what, whether they're working, and the skills written for them.`,
-    ...guidance,
-    "If a tool fails or answers oddly, call status: one row per service (up or down, what it runs), and a count of open findings. findings lists them, each with who owns the fix. This server changes nothing.",
-    ...(poller.skills ? ["Skills are step-by-step procedures for whole tasks (an article, a survey of sources, a check of a draft). If one is installed in this session, use that copy. If none is, list_skills names them and get_skill returns one to follow."] : []),
+    `The front door to the ${config.suite} suite: which server does what, whether they're working, and the skills written for them.`,
+    ...config.guidance,
+    `If a tool fails or answers oddly, call status: one row per service (up or down, what it runs), and a line for each open finding with who owns the fix; ${named(config, "findings")} gives each one's detail. This server changes nothing.`,
+    ...(skills ? ["Skills are step-by-step procedures for whole tasks (an article, a survey of sources, a check of a draft). If one is installed in this session, use that copy. If none is, list_skills names them and get_skill returns one to follow."] : []),
   ].join("\n");
+}
+
+export const instructions = (poller: Poller) => instructionsFor(poller.config, !!poller.skills);
+
+/** What a client reads about each of this server's tools. */
+export function ownDescriptions(config: SuiteConfig, skills: boolean): Record<string, string> {
+  return {
+    status: `Every service in the suite in one answer: up or down and since when, version, deployed branch and commit, how many tools it lists, and, for a service run from a fork, how far the fork is ahead of and behind upstream (checked hourly); each terminology subscriber's lag; the suite's tool total, and how many of those each portal's list holds; and each open finding in a line, with its severity and who owns the fix; ${named(config, "findings")} gives the detail. From the last poll, at most a minute or so old.`,
+    findings: "What needs attention across the suite, worst and oldest first: services that are down, deployed from a branch, or deployed with uncommitted changes; subscribers behind or blocked on the terminology; tools the skills call that a service no longer lists, or that the skills' portal leaves out; tools in no portal's list yet; text in the skills' portal that names a tool only another portal has; and, with a Cloudflare token, a portal exposing what its list doesn't say; and one line for each cross-service check that isn't passing (the detail is at its link). Each has a severity (fail: wrong now; drift: healing or waiting for a person), who owns the fix, and when it was first seen.",
+    ...(skills ? {
+      list_skills: `The skills written for the ${config.suite} suite: each one's name, what it's for and when to use it, and its files. For a session with no skills installed; an installed copy is the one to use. Fetch one with ${named(config, "get_skill")}.`,
+      get_skill: "A skill's instructions (its SKILL.md), or another of its files, as text to follow. Read SKILL.md first; it says when to read the others. A skill may tell you to run a script: without a shell, say so and do the step it describes by hand, or skip it and tell the person what went unchecked.",
+    } : {}),
+  };
 }
 
 function json(value: unknown): CallToolResult {
@@ -26,6 +50,9 @@ function json(value: unknown): CallToolResult {
 }
 
 const readOnly = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } as const;
+
+/** How many open findings status spells out; the rest are counted. */
+const OPEN_SHOWN = 10;
 
 export function statusOf(s: Snapshot) {
   return {
@@ -61,24 +88,30 @@ export function statusOf(s: Snapshot) {
     ...(s.tool_budget !== undefined ? { tool_budget: s.tool_budget } : {}),
     ...(s.portals ? { portals: s.portals.map((p) => ({ name: p.name, ...(p.hostname ? { hostname: p.hostname } : {}), tools: Object.values(p.groups).reduce((n, c) => n + c, 0), groups: p.groups, ...(p.found !== undefined ? { found: p.found } : {}) })) } : {}),
     ...(s.portals_read ? { portals_read: s.portals_read } : {}),
-    findings: { fail: s.findings.filter((f) => f.severity === "fail").length, drift: s.findings.filter((f) => f.severity === "drift").length },
+    findings: {
+      fail: s.findings.filter((f) => f.severity === "fail").length, drift: s.findings.filter((f) => f.severity === "drift").length,
+      // Enough to act on without the findings tool, which may be in another portal: worst and oldest first.
+      open: s.findings.slice(0, OPEN_SHOWN).map((f) => ({ severity: f.severity, summary: f.summary, fix: f.fix })),
+      ...(s.findings.length > OPEN_SHOWN ? { more: s.findings.length - OPEN_SHOWN } : {}),
+    },
   };
 }
 
 export function createServer(poller: Poller): McpServer {
   const { suite } = poller.config;
   const server = new McpServer({ name: `${suite}-ops-mcp`, version: VERSION }, { instructions: instructions(poller) });
+  const described = ownDescriptions(poller.config, !!poller.skills);
 
   server.registerTool("status", {
     title: "Suite status",
-    description: "Every service in the suite in one answer: up or down and since when, version, deployed branch and commit, how many tools it lists, and, for a service run from a fork, how far the fork is ahead of and behind upstream (checked hourly); each terminology subscriber's lag; the suite's tool total, and how many of those each portal's list holds; and the count of open findings (list them with findings). From the last poll, at most a minute or so old.",
+    description: described.status,
     inputSchema: {},
     annotations: readOnly,
   }, async () => json(statusOf(await poller.current())));
 
   server.registerTool("findings", {
     title: "Open findings",
-    description: "What needs attention across the suite, worst and oldest first: services that are down, deployed from a branch, or deployed with uncommitted changes; subscribers behind or blocked on the terminology; tools the skills call that a service no longer lists, or that the skills' portal leaves out; tools in no portal's list yet; and, with a Cloudflare token, a portal exposing what its list doesn't say; and one line for each cross-service check that isn't passing (the detail is at its link). Each has a severity (fail: wrong now; drift: healing or waiting for a person), who owns the fix, and when it was first seen.",
+    description: described.findings,
     inputSchema: {},
     annotations: readOnly,
   }, async () => {
@@ -90,14 +123,14 @@ export function createServer(poller: Poller): McpServer {
   if (skills) {
     server.registerTool("list_skills", {
       title: "List the skills",
-      description: `The skills written for the ${suite} suite: each one's name, what it's for and when to use it, and its files. For a session with no skills installed; an installed copy is the one to use. Fetch one with get_skill.`,
+      description: described.list_skills!,
       inputSchema: {},
       annotations: readOnly,
     }, () => json({ source: versionLabel(skills.version), skills: skills.skills.map(({ name, description, files }) => ({ name, description, files })) }));
 
     server.registerTool("get_skill", {
       title: "Get a skill",
-      description: "A skill's instructions (its SKILL.md), or another of its files, as text to follow. Read SKILL.md first; it says when to read the others. A skill may tell you to run a script: without a shell, say so and do the step it describes by hand, or skip it and tell the person what went unchecked.",
+      description: described.get_skill!,
       inputSchema: {
         name: z.string().describe("A skill's name, from list_skills"),
         file: z.string().optional().describe("One of the skill's files, from list_skills. Default SKILL.md"),

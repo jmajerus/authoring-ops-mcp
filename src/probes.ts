@@ -4,8 +4,9 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 /** What this server reads from the others, and the shapes it keeps. Every read is a GET or an MCP tools/list. */
 
 export type FetchJson = (url: string) => Promise<unknown>;
-/** A service's tool names, and the version it gives when a client connects (a third party has no /health to say). */
-export type ListTools = (url: string) => Promise<string[] | { names: string[]; version?: string }>;
+/** A service's tool names, and the version it gives when a client connects (a third party has no /health to say);
+ *  with each tool's description and the server's instructions, the text a client reads. */
+export type ListTools = (url: string) => Promise<string[] | { names: string[]; version?: string; descriptions?: Record<string, string>; instructions?: string }>;
 
 export const fetchJson: FetchJson = async (url) => {
   const response = await fetch(url, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(5000) });
@@ -20,14 +21,16 @@ export const listTools: ListTools = async (url) => {
   try {
     await client.connect(transport);
     const names: string[] = [];
+    const descriptions: Record<string, string> = {};
     let cursor: string | undefined;
     do {
       const page = await client.listTools(cursor ? { cursor } : undefined);
-      names.push(...page.tools.map((t) => t.name));
+      for (const t of page.tools) { names.push(t.name); if (t.description) descriptions[t.name] = t.description; }
       cursor = page.nextCursor;
     } while (cursor);
     const version = client.getServerVersion()?.version;
-    return { names: names.sort(), ...(version ? { version } : {}) };
+    const instructions = client.getInstructions();
+    return { names: names.sort(), descriptions, ...(version ? { version } : {}), ...(instructions ? { instructions } : {}) };
   } finally {
     await client.close().catch(() => {});
   }
@@ -46,7 +49,11 @@ export interface HealthState {
   checked_at: string;
 }
 
-export interface ToolsState { ok: boolean; error?: string; names: string[]; version?: string; checked_at: string; ok_at?: string }
+export interface ToolsState {
+  ok: boolean; error?: string; names: string[]; version?: string; checked_at: string; ok_at?: string;
+  /** What a client reads: each tool's description, and the server's instructions. Kept in memory, never shown. */
+  descriptions?: Record<string, string>; instructions?: string;
+}
 
 export interface Subscriber {
   id: string; label: string; schemes: string[]; pending: number; pending_breaking: number;
@@ -98,11 +105,15 @@ export async function probeHealth(url: string, get: FetchJson, at: string): Prom
 export async function probeTools(url: string, list: ListTools, at: string, last?: ToolsState): Promise<ToolsState> {
   try {
     const got = await list(url);
-    const { names, version } = Array.isArray(got) ? { names: got, version: undefined } : got;
-    return { ok: true, names, ...(version ? { version: String(version) } : {}), checked_at: at, ok_at: at };
+    const { names, version, descriptions, instructions } = Array.isArray(got) ? { names: got, version: undefined, descriptions: undefined, instructions: undefined } : got;
+    return {
+      ok: true, names, ...(version ? { version: String(version) } : {}), checked_at: at, ok_at: at,
+      ...(descriptions ? { descriptions } : {}), ...(instructions ? { instructions } : {}),
+    };
   } catch (error) {
     return {
       ok: false, error: message(error), names: last?.names ?? [], ...(last?.version ? { version: last.version } : {}),
+      ...(last?.descriptions ? { descriptions: last.descriptions } : {}), ...(last?.instructions ? { instructions: last.instructions } : {}),
       checked_at: at, ...(last?.ok_at ? { ok_at: last.ok_at } : {}),
     };
   }

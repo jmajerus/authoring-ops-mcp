@@ -148,7 +148,7 @@ export function findFindings(
   }
 
   if (skills) found.push(...skillFindings(config, services, skills));
-  if (config.portals) found.push(...toolListFindings(config, config.portals, services, skills));
+  if (config.portals) found.push(...toolListFindings(config, config.portals, services, skills), ...portalTextFindings(config, services));
   if (config.portals && portals) found.push(...portalFindings(config, config.portals, services, portals));
 
   const total = toolsTotal(services, skills, !!config.self);
@@ -211,6 +211,62 @@ function toolListFindings(config: SuiteConfig, portals: PortalConfig[], services
         });
       }
     }
+  }
+  return found;
+}
+
+/** Tool names in a text: snake_case names anywhere, and a one-word name only in backticks (`findings`), since
+ *  "status" or "findings" in a sentence is as likely a plain word. */
+export function mentionedTools(text: string): string[] {
+  const names = [...text.matchAll(/\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b/g), ...text.matchAll(/`([a-z][a-z0-9_]*)`/g)].map((m) => m[1] ?? m[0]);
+  return [...new Set(names)];
+}
+
+/**
+ * Text in the skills' portal must stand on its own, since it's the portal every client has: a tool's description
+ * or a server's instructions there that names a tool only another portal has sends an agent after a tool it may not
+ * see. A name counts as its own server's tool when that server lists it, else as any service's tool of that name;
+ * it's fine when the skills' portal has it, or when the same sentence names the portal that does ("in the
+ * authoring-ext portal", or just "in another portal"). One finding per service, naming each tool and where.
+ */
+function portalTextFindings(config: SuiteConfig, services: ServiceState[]): Candidate[] {
+  const home = skillsPortal(config);
+  if (!home || !config.portals || config.portals.length < 2) return [];
+  const inHome = mergeToolGroups(home.groups);
+  const portalOf = (service: string, tool: string) => config.portals!.find((p) => Object.values(p.groups).some((by) => by[service]?.includes(tool)));
+  const found: Candidate[] = [];
+  for (const service of services.filter((v) => v.tools?.ok && inHome[v.name])) {
+    const tools = service.tools!;
+    const texts: [string, string][] = [
+      ...(tools.instructions ? [["its instructions", tools.instructions] as [string, string]] : []),
+      ...inHome[service.name].filter((t) => tools.descriptions?.[t]).map((t) => [t, tools.descriptions![t]] as [string, string]),
+    ];
+    // Each tool named, with the texts that name it.
+    const elsewhere = new Map<string, { portal: string; in: string[] }>();
+    for (const [where, text] of texts) {
+      for (const sentence of text.split(/(?<=[.;!?])\s+|\n+/)) {
+        for (const tool of mentionedTools(sentence)) {
+          const owners = tools.names.includes(tool) ? [service.name] : services.filter((v) => v.tools?.names.includes(tool)).map((v) => v.name);
+          if (!owners.length || owners.some((o) => inHome[o]?.includes(tool))) continue;
+          const portal = owners.map((o) => portalOf(o, tool)).find(Boolean);
+          if (!portal || sentence.includes(portal.name) || /\banother portal\b/i.test(sentence)) continue;
+          const seen = elsewhere.get(tool) ?? { portal: portal.name, in: [] };
+          if (!seen.in.includes(where)) seen.in.push(where);
+          elsewhere.set(tool, seen);
+        }
+      }
+    }
+    if (!elsewhere.size) continue;
+    // Grouped by the text that names them: "its instructions: a, b; search_terms: c".
+    const byText = new Map<string, string[]>();
+    for (const [tool, e] of elsewhere) for (const where of e.in) byText.set(where, [...(byText.get(where) ?? []), tool]);
+    const portals = [...new Set([...elsewhere.values()].map((e) => e.portal))].join(" or ");
+    found.push({
+      id: `portal-text:${service.name}`, severity: "drift",
+      fix: `${service.name}; or ${config.self?.repo ?? `${config.suite}-ops-mcp`} (portals), to move the tool`,
+      summary: `${service.name}'s text in the ${home.name} portal, which every client has, names ${elsewhere.size === 1 ? "a tool" : `${elsewhere.size} tools`} only ${portals} has, in ${[...byText].map(([where, t]) => `${where}: ${t.join(", ")}`).join("; ")}. Say where ${elsewhere.size === 1 ? "it is" : "they are"} ("in another portal"), or reword.`,
+      items: elsewhere.size,
+    });
   }
   return found;
 }

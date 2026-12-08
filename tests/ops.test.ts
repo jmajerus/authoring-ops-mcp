@@ -9,7 +9,8 @@ import { describe, expect, it } from "vitest";
 import { parseConfig } from "../src/config.js";
 import { ago, dashboardPage, servicePage, skillsPage, subscribersPage, toolsPage } from "../src/dashboard.js";
 import { VERSION } from "../src/version.js";
-import { instructions, statusOf } from "../src/mcp.js";
+import { instructions, ownDescriptions, statusOf } from "../src/mcp.js";
+import { mentionedTools } from "../src/findings.js";
 import { Poller } from "../src/poller.js";
 import { type ReadInstalled, parseInstalled } from "../src/installed.js";
 import { readHealth } from "../src/probes.js";
@@ -51,7 +52,7 @@ function world(skills?: SkillSet, readInstalled?: ReadInstalled, suite = config,
     now: new Date("2026-11-16T12:00:00Z"),
     listed: 0,
     health: { ok: true, version: "1.0.0", deployed: { branch: "main", commit: "abcdef0123456789", at: "2026-11-15T12:00:00Z" } } as unknown,
-    tools: { "http://a/mcp": ["one", "two"], "http://b/mcp": ["three"] } as Record<string, string[] | { names: string[]; version?: string } | Error>,
+    tools: { "http://a/mcp": ["one", "two"], "http://b/mcp": ["three"] } as Record<string, string[] | { names: string[]; version?: string; descriptions?: Record<string, string>; instructions?: string } | Error>,
     subscribers: { version: 7, subscribers: [{ id: "a-mcp", label: "A", schemes: ["s"], pending: 0, pendingBreaking: 0, blocked: null, lastSeen: "2026-11-16T11:59:00Z" }] } as unknown,
     checks: { checks: [{ name: "fine", result: "ok", count: 0, fix: "a-mcp", examples: [] }] } as unknown,
     stats: { libraries: [{
@@ -484,6 +485,37 @@ describe("skills", () => {
     await poller.poll(true);
     w.tick(31);
     expect((await poller.poll(true)).findings.find((f) => f.id === "source:portals")).toMatchObject({ detail: "Cloudflare: HTTP 403, Authentication error", fix: "CLOUDFLARE_PORTALS_TOKEN (read-only)" });
+  });
+
+  it("reports text in the skills' portal that sends an agent to a tool only another portal has", async () => {
+    expect(mentionedTools("Call get_work, then `status`; a status line and pin_page_labels(x).")).toEqual(["get_work", "pin_page_labels", "status"]);
+    const portals = {
+      authoring: { skills: true, groups: { core: { "a-mcp": ["one_tool"], "b-mcp": ["three"], "test-ops-mcp": ["status", "list_skills", "get_skill"] } } },
+      ext: { groups: { more: { "a-mcp": ["two_tool"], "b-mcp": ["fix_it"], "test-ops-mcp": ["findings"] } } },
+    };
+    const suite = parseConfig({ ...JSON.parse(JSON.stringify(config)), self: {}, portals });
+    const { w, poller } = world(loadSkills(skillsDir({ "a-mcp": ["one_tool"] })), undefined, suite);
+    w.tools["http://a/mcp"] = {
+      names: ["one_tool", "two_tool"],
+      // two_tool is named three times: plainly twice (instructions and one_tool), and once with where it is.
+      instructions: "Search with one_tool. Then two_tool fixes it.\nOr two_tool, in another portal.",
+      descriptions: { one_tool: "Finds things; two_tool changes them. See also fix_it.", two_tool: "Changes one_tool's finds." },
+    };
+    w.tools["http://b/mcp"] = { names: ["fix_it", "three"], descriptions: { three: "Uses one_tool, which a-mcp has, and fix_it (in the ext portal)." } };
+    const s = await poller.poll();
+    expect(s.findings.map((f) => [f.id, f.summary, f.items])).toEqual([[
+      "portal-text:a-mcp",
+      "a-mcp's text in the authoring portal, which every client has, names 2 tools only ext has, in its instructions: two_tool; one_tool: two_tool, fix_it. Say where they are (\"in another portal\"), or reword.",
+      2,
+    ]]);
+    expect(s.findings[0].fix).toBe("a-mcp; or test-ops-mcp (portals), to move the tool");
+
+    // This server says where findings is, and status gives each open finding in a line.
+    expect(ownDescriptions(suite, true).status).toContain("who owns the fix; findings (in the ext portal) gives the detail.");
+    expect(instructions(poller)).toContain("findings (in the ext portal) gives each one's detail");
+    expect(statusOf(s).findings).toEqual({ fail: 0, drift: 1, open: [{ severity: "drift", summary: s.findings[0].summary, fix: s.findings[0].fix }] });
+    // Its own text passes its own check: the self row carries it.
+    expect(s.services.find((v) => v.name === "test-ops-mcp")!.tools!.instructions).toContain("in the ext portal");
   });
 
   it("plans each portal as an allowlist of its list, and applies the one that only adds first", async () => {

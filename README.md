@@ -22,7 +22,7 @@ It reads and reports, and changes nothing. See [PLAN.md](PLAN.md) for what is bu
 
 | Tool | What it answers |
 |---|---|
-| `status` | Every service: up or down and since when, version, deployed branch and commit, tool count. Each terminology subscriber's lag, the suite's tool total, the skills' ref, and the count of open findings |
+| `status` | Every service: up or down and since when, version, deployed branch and commit, tool count. Each terminology subscriber's lag, the suite's tool total, the skills' ref, and each open finding in a line with who owns the fix (the first ten), so a client without `findings` can act on them |
 | `findings` | What needs attention, worst and oldest first, each with a severity (`fail`: wrong now; `drift`: healing or waiting for a person), who owns the fix, and when it was first seen |
 | `list_skills` | The skills this release carries: name, when to use each, its files |
 | `get_skill` | One skill's `SKILL.md` or another of its files, as text to follow |
@@ -76,6 +76,11 @@ A tool you keep adding `authoring-ext` for while writing belongs in `reading`. T
 - a tool the skills call that the skills' portal leaves out;
 - a tool a portal's list names that its service no longer lists;
 - a tool a service lists that no portal's list has, such as one a deploy added, until someone decides where it goes.
+- text in the skills' portal that names a tool only another portal has: a server's instructions, or the description
+  of a tool the skills' portal shows. That portal is the one every client has, so its text must stand alone: name
+  such a tool with where it is ("in another portal", or the portal's name, in the same sentence), or reword. A
+  snake_case name counts wherever it appears, a one-word name only in backticks. One finding per service. This
+  server's own text says where `findings` is from the config.
 
 A portal's `hostname` is how its settings are found in Cloudflare. With `CLOUDFLARE_ACCOUNT_ID` and a read-only
 `CLOUDFLARE_PORTALS_TOKEN` (Account: Zero Trust Read), the server reads each portal hourly, or at once on a

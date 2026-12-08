@@ -215,3 +215,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): SuiteConfig {
   try { raw = JSON.parse(fs.readFileSync(file, "utf8")); } catch (error) { throw new Error(`OPS_SUITE (${file}): ${(error as Error).message}`); }
   try { return parseConfig(raw); } catch (error) { throw new Error(`${file}: ${(error as Error).message}`); }
 }
+
+/** The portal whose list has a service's tool; undefined when none does, or the suite has no portals. */
+export function portalOf(config: SuiteConfig, service: string, tool: string): PortalConfig | undefined {
+  return config.portals?.find((p) => Object.values(p.groups).some((by) => by[service]?.includes(tool)));
+}
