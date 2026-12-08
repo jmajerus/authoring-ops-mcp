@@ -7,7 +7,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { describe, expect, it } from "vitest";
 import { parseConfig } from "../src/config.js";
-import { ago, dashboardPage, servicePage } from "../src/dashboard.js";
+import { ago, dashboardPage, servicePage, toolsPage } from "../src/dashboard.js";
 import { VERSION } from "../src/version.js";
 import { instructions, statusOf } from "../src/mcp.js";
 import { Poller } from "../src/poller.js";
@@ -381,7 +381,7 @@ describe("skills", () => {
     expect(s.findings).toEqual([]);
     expect(s.session_tools).toEqual({ core: 3, reading: 1 });
     expect(statusOf(s)).toMatchObject({ session_tools: { core: 3, reading: 1 } });
-    expect(dashboardPage(s, "test", { now: Date.parse("2026-11-16T12:00:00Z") })).toContain("4 of them for a working session (3 core, 1 reading)");
+    expect(dashboardPage(s, "test", { now: Date.parse("2026-11-16T12:00:00Z") })).toContain(`; 4 for a working session, <a href="/tools">by group</a>`);
 
     // The skills' one left out, a tool its service doesn't list, and a listing that failed (nothing said about it).
     const off = world(loadSkills(skillsDir()), undefined, withSession({ core: { "a-mcp": ["two"], "b-mcp": ["nope"], "test-ops-mcp": ["fetch"] }, reading: { "a-mcp": ["gone"] } }));
@@ -403,11 +403,21 @@ describe("skills", () => {
     const s = await sorted.poller.poll();
     expect(s.findings).toEqual([]);
     expect(statusOf(s)).toMatchObject({ session_tools: { core: 2 }, other_tools: { ops: 2, admin: 1 } });
-    expect(dashboardPage(s, "test", { now: Date.parse("2026-11-16T12:00:00Z") })).toContain("2 of them for a working session, 3 left to admin sessions (2 ops, 1 admin)");
+    expect(dashboardPage(s, "test", { now: Date.parse("2026-11-16T12:00:00Z") })).toContain(`; 2 for a working session and 3 for admin sessions, <a href="/tools">by group</a>`);
+    const lists = { session: sorted.poller.config.session_tools, other: sorted.poller.config.other_tools };
+    const page = toolsPage(s, lists, { "a-mcp": ["one"] }, Date.parse("2026-11-16T12:00:00Z"));
+    for (const shown of ["every tool sorted", `<strong>2</strong><span class="s">for a working session</span>`, `<strong>3</strong><span class="s">for admin sessions</span>`,
+      `<a href="#core">core</a>`, `<h2 id="ops">ops <span class="s">admin sessions · 2</span></h2>`,
+      `<td><a href="https://a.example/">a</a></td><td><code>one</code></td><td>called by the skills</td>`,
+      `<td><a href="/services/b-mcp">b</a></td><td><code>three</code></td><td></td>`]) expect(page).toContain(shown);
+    expect(page).not.toContain("Not sorted");
 
     // b-mcp adds four, and drops three; a failed listing says nothing.
     sorted.w.tools["http://b/mcp"] = ["four"];
-    expect((await sorted.poller.poll(true)).findings.map((f) => [f.id, f.fix]).sort()).toEqual([
+    const changed = await sorted.poller.poll(true);
+    const after = toolsPage(changed, lists, {}, Date.parse("2026-11-16T12:00:00Z"));
+    for (const shown of ["1 not listed by their service", "not listed by its service", `<h2 id="rest">Not sorted`, `<code>four</code>`]) expect(after).toContain(shown);
+    expect(changed.findings.map((f) => [f.id, f.fix]).sort()).toEqual([
       ["other-tools:gone:b-mcp:three", "test-ops-mcp (other_tools)"],
       ["tools:unsorted:b-mcp:four", "test-ops-mcp (session_tools or other_tools)"],
     ]);
@@ -597,6 +607,12 @@ describe("the server", () => {
       expect([icon.status, icon.headers.get("content-type")]).toEqual([200, "image/svg+xml; charset=utf-8"]);
       expect(await icon.text()).toMatch(/^<svg [\s\S]*<\/svg>$/);
       expect((await fetch(`${base}/favicon.svg`, { method: "POST", ...tunnel })).status).toBe(405);
+
+      // The tools page is public too; this suite sorts no tools, so it lists them all and says how to sort them.
+      const tools = await fetch(`${base}/tools`, tunnel);
+      expect(tools.status).toBe(200);
+      expect(await tools.text()).toContain("The suite config sorts none of them");
+      expect((await fetch(`${base}/tools`, { method: "POST", ...tunnel })).status).toBe(405);
 
       expect((await fetch(`${base}/services/nobody`, tunnel)).status).toBe(404);
       expect((await fetch(`${base}/services/b-mcp`, { method: "POST", ...tunnel })).status).toBe(405);

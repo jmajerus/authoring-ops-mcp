@@ -36,6 +36,8 @@ const link = (url: string | undefined, label: string) => (url && /^https?:\/\//.
 /** The portal's web page: the config names its MCP address, which a browser can't use. */
 const site = (url: string) => { try { return new URL("/", url).href; } catch { return undefined; } };
 const portalLink = (url: string) => `${link(site(url), new URL(url).host)} <span class="s">(MCP at <code>${esc(url)}</code>)</span>`;
+/** "Polled 3 min ago.", or "Polled just now." */
+const polled = (iso: string, now: number) => `Polled ${time(iso, now)}${ago(iso, now) === "just now" ? "" : " ago"}.`;
 const time = (iso: string | null | undefined, now: number) => (iso ? `<span title="${esc(iso)}">${esc(ago(iso, now))}</span>` : "");
 
 const STYLE = `:root{color-scheme:light dark;--border:#8884;--surface:#8881;--mut:#777;--ok:#1a7f37;--warn:#9a6700;--danger:#b3261e}
@@ -109,7 +111,7 @@ function servicesTable(s: Snapshot, now: number, admin: boolean, lan: boolean): 
 <td>${esc(v.health?.version ?? v.tools?.version)}</td><td><code>${commit}</code></td><td>${time(d?.at, now)}</td>
 <td class="n">${v.tools ? v.tools.names.length : ""}</td><td>${needs}</td><td class="w">${notes}</td>${admin ? `<td>${v.admin ? link(v.admin, "admin") : ""}</td>` : ""}</tr>`;
   }).join("\n");
-  return `<div class="wrap"><table><thead><tr><th>Service</th><th>State, for</th><th>Version</th><th>Commit</th><th>Deployed</th><th class="n">Tools</th><th>Needs attention</th><th></th>${admin ? "<th></th>" : ""}</tr></thead>
+  return `<div class="wrap"><table><thead><tr><th>Service</th><th>State, for</th><th>Version</th><th>Commit</th><th>Deployed</th><th class="n"><a href="/tools">Tools</a></th><th>Needs attention</th><th></th>${admin ? "<th></th>" : ""}</tr></thead>
 <tbody>${rows}</tbody></table></div>${elsewhere(s)}`;
 }
 
@@ -241,7 +243,7 @@ export function servicePage(s: Snapshot, name: string, toolsUsed: string[] = [],
   ].filter(Boolean).join(" · ");
   return `${pageHead(`${name} · ${s.suite} suite`)}<p class="s"><a href="/">${esc(s.suite)} suite</a></p>
 <h1>${esc(name)} ${pill(v.up ? "up" : "down", v.up ? "up" : "down")} <span class="s">for ${time(v.since, now)}</span></h1>
-<p class="s">${about ? `${about}. ` : ""}Polled ${time(s.polled_at, now)} ago. Reloads every minute.</p>
+<p class="s">${about ? `${about}. ` : ""}${polled(s.polled_at, now)} Reloads every minute.</p>
 ${v.stats ? statsSection(v.stats, v.stats.owner?.split("/").pop(), now) : ""}
 ${v.fork ? forkSection(v.fork, version, now) : ""}
 <h2>Tools <span class="s">${listed.length}${v.tools && !v.tools.ok ? ", from the last listing that answered" : ""}</span></h2>
@@ -252,16 +254,86 @@ ${findings.length ? `${lan && v.admin ? `<p>Fixed at ${link(v.admin, `${name} ad
 </body></html>`;
 }
 
-/** "52 of them for a working session (37 core, 15 reading)": a list's total, what it's for, and each group's count
- *  when there is more than one. */
-const counted = (groups: Record<string, number>, what: string) => {
-  const counts = Object.entries(groups);
-  const total = counts.reduce((n, [, c]) => n + c, 0);
-  return `${total} ${what}${counts.length > 1 ? ` (${counts.map(([g, c]) => `${c} ${esc(g)}`).join(", ")})` : ""}`;
+/** "; 54 for a working session and 59 for admin sessions, by group": the totals, and the page that has the rest. */
+const sessionLine = (s: Snapshot) => {
+  if (!s.session_tools) return "";
+  const sum = (groups: Record<string, number>) => Object.values(groups).reduce((n, c) => n + c, 0);
+  return `; ${sum(s.session_tools)} for a working session${s.other_tools ? ` and ${sum(s.other_tools)} for admin sessions` : ""}, <a href="/tools">by group</a>`;
 };
-const sessionLine = (s: Snapshot) => s.session_tools
-  ? `; ${counted(s.session_tools, "of them for a working session")}${s.other_tools ? `, ${counted(s.other_tools, "left to admin sessions")}` : ""}`
-  : "";
+
+type ToolGroups = Record<string, Record<string, string[]>>;
+
+/**
+ * Every tool the suite lists, as the suite config sorts them: what a working session gets (session_tools) and
+ * what it goes without (other_tools), group by group, with which of them the skills call and any a list names
+ * that its service no longer lists. Public, as the service pages are: tool names only.
+ */
+export function toolsPage(s: Snapshot, lists: { session?: ToolGroups; other?: ToolGroups }, toolsUsed: Record<string, string[]> = {}, now = Date.now()): string {
+  const head = `${pageHead(`tools · ${s.suite} suite`)}<p class="s"><a href="/">${esc(s.suite)} suite</a></p>`;
+  const short = (name: string) => name.replace(/-mcp$/, "");
+  const serviceLink = (name: string) => {
+    const v = s.services.find((x) => x.name === name);
+    const href = v?.public ?? (v ? servicePath(name) : undefined);
+    return href ? `<a href="${esc(href)}">${esc(short(name))}</a>` : esc(short(name));
+  };
+  const listing = (name: string) => { const t = s.services.find((v) => v.name === name)?.tools; return t?.ok ? t.names : undefined; };
+  const called = (name: string, tool: string) => toolsUsed[name]?.includes(tool) ?? false;
+  const groups = [
+    ...Object.entries(lists.session ?? {}).map(([group, by]) => ({ group, list: "working session", by })),
+    ...Object.entries(lists.other ?? {}).map(([group, by]) => ({ group, list: "admin sessions", by })),
+  ];
+  const sorted = new Set(groups.flatMap(({ by }) => Object.entries(by).flatMap(([name, tools]) => tools.map((t) => `${name} ${t}`))));
+  // A tool in no list: unsorted when other_tools is kept (a finding), only "not in a working session" otherwise.
+  const rest = s.services.flatMap((v) => (v.tools?.names ?? []).filter((t) => !sorted.has(`${v.name} ${t}`)).map((t) => ({ name: v.name, tool: t })));
+  const gone = groups.flatMap(({ by }) => Object.entries(by).flatMap(([name, tools]) => tools.filter((t) => { const l = listing(name); return l && !l.includes(t); })));
+  const count = (by: Record<string, string[]>) => Object.values(by).flat().length;
+  const total = (list: string) => groups.filter((g) => g.list === list).reduce((n, g) => n + count(g.by), 0);
+
+  if (!groups.length) {
+    const rows = s.services.flatMap((v) => (v.tools?.names ?? []).map((t) => `<tr><td>${serviceLink(v.name)}</td><td><code>${esc(t)}</code></td><td>${called(v.name, t) ? "called by the skills" : ""}</td></tr>`));
+    return `${head}<h1>Tools <span class="s">${s.tools_total}</span></h1>
+<p class="s">The suite config sorts none of them: set <code>session_tools</code> (and <code>other_tools</code>) to say which a working session gets.</p>
+<div class="wrap"><table><thead><tr><th>Service</th><th>Tool</th><th></th></tr></thead><tbody>${rows.join("\n")}</tbody></table></div></body></html>`;
+  }
+
+  const unsortedLabel = lists.other ? "not sorted" : "admin sessions";
+  const state = gone.length ? pill("down", `${gone.length} not listed by their service`) : lists.other && rest.length ? pill("stale", `${rest.length} not sorted`) : pill("up", "every tool sorted");
+  const card = (n: number, label: string) => `<div class="card"><strong>${n}</strong><span class="s">${esc(label)}</span></div>`;
+  const cards = `<div class="cards">${card(s.tools_total, "tools in the suite")}${card(total("working session"), "for a working session")}${card(lists.other ? total("admin sessions") : rest.length, "for admin sessions")}${lists.other && rest.length ? card(rest.length, "not sorted") : ""}</div>`;
+
+  // Groups down, services across: where each group's tools come from.
+  const names = s.services.map((v) => v.name).filter((n) => groups.some(({ by }) => by[n]) || rest.some((r) => r.name === n));
+  const matrixRow = (label: string, list: string, cells: (n: string) => number, href?: string) => {
+    const all = names.reduce((n, name) => n + cells(name), 0);
+    return `<tr><td>${href ? `<a href="${href}">${esc(label)}</a>` : esc(label)}</td><td class="s">${esc(list)}</td>${names.map((n) => `<td class="n">${cells(n) || ""}</td>`).join("")}<td class="n"><strong>${all}</strong></td></tr>`;
+  };
+  const matrix = [
+    ...groups.map(({ group, list, by }) => matrixRow(group, list, (n) => by[n]?.length ?? 0, `#${encodeURIComponent(group)}`)),
+    ...(rest.length ? [matrixRow(lists.other ? "not sorted" : "everything else", unsortedLabel, (n) => rest.filter((r) => r.name === n).length, "#rest")] : []),
+  ];
+  const listedBy = (n: string) => s.services.find((v) => v.name === n)?.tools?.names.length ?? 0;
+  matrix.push(`<tr><td><strong>all</strong></td><td></td>${names.map((n) => `<td class="n"><strong>${listedBy(n)}</strong></td>`).join("")}<td class="n"><strong>${s.tools_total}</strong></td></tr>`);
+
+  const section = (id: string, title: string, note: string, rows: { name: string; tool: string }[]) => {
+    const body = rows.map(({ name, tool }) => {
+      const l = listing(name);
+      const flags = [called(name, tool) ? "called by the skills" : "", l && !l.includes(tool) ? pill("down", "not listed by its service") : ""].filter(Boolean).join(" ");
+      return `<tr><td>${serviceLink(name)}</td><td><code>${esc(tool)}</code></td><td>${flags}</td></tr>`;
+    }).join("\n");
+    return `<h2 id="${esc(id)}">${esc(title)} <span class="s">${note} · ${rows.length}</span></h2>
+<div class="wrap"><table><thead><tr><th>Service</th><th>Tool</th><th></th></tr></thead><tbody>${body}</tbody></table></div>`;
+  };
+  const sections = groups.map(({ group, list, by }) => section(group, group, list, Object.entries(by).flatMap(([name, tools]) => tools.map((tool) => ({ name, tool })))));
+  if (rest.length) sections.push(section("rest", lists.other ? "Not sorted" : "Everything else", lists.other ? "in neither list yet: decide whether a working session gets them" : "admin sessions", rest));
+
+  return `${head}<h1>Tools ${state}</h1>
+<p class="s">${polled(s.polled_at, now)} From the suite config: <code>session_tools</code> is what an authoring portal should switch on${lists.other ? `, and <code>other_tools</code> the rest, grouped by why a working session goes without them` : ""}. The portal's own toggles aren't visible from here.</p>
+${cards}
+<h2>By group</h2>
+<div class="wrap"><table><thead><tr><th>Group</th><th>For</th>${names.map((n) => `<th class="n">${serviceLink(n)}</th>`).join("")}<th class="n">All</th></tr></thead><tbody>${matrix.join("\n")}</tbody></table></div>
+${sections.join("\n")}
+</body></html>`;
+}
 
 export function dashboardPage(s: Snapshot | undefined, suite: string, options: PageOptions & { worklist?: string } = {}): string {
   const { admin = false, lan = false, now = Date.now() } = options;
@@ -272,7 +344,7 @@ export function dashboardPage(s: Snapshot | undefined, suite: string, options: P
   const overall = down ? pill("down", `${down} down`) : open ? attention(open) : pill("up", "all up");
   const budget = s.tool_budget !== undefined ? ` of a budget of ${s.tool_budget}` : "";
   return `${head}<h1>${esc(s.suite)} suite${admin ? " admin" : ""} ${overall}</h1>
-<p class="s">Polled ${time(s.polled_at, now)} ago. ${s.portal ? `Portal: ${portalLink(s.portal)}. ` : ""}Reloads every minute. This page reads and reports; it changes nothing.</p>
+<p class="s">${polled(s.polled_at, now)} ${s.portal ? `Portal: ${portalLink(s.portal)}. ` : ""}Reloads every minute. This page reads and reports; it changes nothing.</p>
 ${admin ? adminSection(s, options.worklist) : ""}
 <h2>Services</h2>
 ${servicesTable(s, now, admin, lan)}

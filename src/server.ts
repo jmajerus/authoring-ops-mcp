@@ -4,7 +4,7 @@ import path from "node:path";
 import type { JWTVerifyGetKey } from "jose";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
-import { dashboardPage, servicePage } from "./dashboard.js";
+import { dashboardPage, servicePage, toolsPage } from "./dashboard.js";
 import { FAVICON } from "./favicon.js";
 import { AccessError, authorizeRequest, isPublicPath, requestAccessConfig, type RequestAccessConfig } from "./http-access.js";
 import { VERSION, createServer } from "./mcp.js";
@@ -14,7 +14,8 @@ import type { Poller } from "./poller.js";
  * Streamable HTTP at /mcp (stateless: a fresh server per request, JSON responses), on holdings-mcp's pattern.
  * /mcp is open on the LAN and, through Cloudflare, to a verified Access token. The public page at / is for
  * anyone the tunnel lets through, with or without a token: it shows nothing a stranger shouldn't see. So is
- * /services/<name>, one service's page (for a third party, the only page it has).
+ * /services/<name>, one service's page (for a third party, the only page it has), and /tools, every tool by the
+ * group the suite config puts it in.
  * Everything else is LAN only (a 404 through the tunnel): the admin page at /admin and its POST /admin/poll,
  * /health, GET /api/status (the last poll in full), and POST /api/poll (poll now, e.g. after a deploy).
  */
@@ -75,6 +76,12 @@ export function serveHttp(poller: Poller, options: ServeOptions): Promise<http.S
         if (req.method !== "GET" && req.method !== "HEAD") return void res.writeHead(405, { allow: "GET, HEAD" }).end();
         return void res.writeHead(200, { "content-type": "image/svg+xml; charset=utf-8", "cache-control": "public, max-age=86400", "x-content-type-options": "nosniff" })
           .end(req.method === "HEAD" ? undefined : FAVICON);
+      }
+      if (url.pathname === "/tools") {
+        if (req.method !== "GET" && req.method !== "HEAD") return void res.writeHead(405, { allow: "GET, HEAD" }).end();
+        if (!poller.snapshot) return void res.writeHead(503, { "content-type": "text/plain; charset=utf-8", "retry-after": "60" }).end("No poll yet.");
+        const page = toolsPage(poller.snapshot, { session: poller.config.session_tools, other: poller.config.other_tools }, poller.skills?.toolsUsed);
+        return void res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }).end(req.method === "HEAD" ? undefined : page);
       }
       if (isPublicPath(url.pathname)) {
         if (req.method !== "GET" && req.method !== "HEAD") return void res.writeHead(405, { allow: "GET, HEAD" }).end();
