@@ -33,10 +33,11 @@ export interface SuiteConfig {
   portal?: string;
   /** The portal's total tool count to stay under. Unset: the total is shown and nothing is reported. */
   tool_budget?: number;
-  /** The tools a working session needs, by service (this server is `<suite>-ops-mcp`): what a portal for writing,
-   *  rather than running, the suite should expose. Each poll checks it against the skills' tools-used.json and
-   *  against each listing; the portal's own toggles can't be read from here. Unset: nothing is checked. */
-  session_tools?: Record<string, string[]>;
+  /** The tools a working session needs, in named groups (core: what the skills call; reading: lookups a writer
+   *  may want), each by service (this server is `<suite>-ops-mcp`): what a portal for writing, rather than running,
+   *  the suite should expose. Each poll checks the whole against the skills' tools-used.json and against each
+   *  listing; the portal's own toggles can't be read from here. Unset: nothing is checked. */
+  session_tools?: Record<string, Record<string, string[]>>;
   services: ServiceConfig[];
   /** A terminology registry (GET → { head|version, subscribers: [...] }). */
   subscribers?: { url: string; owner: string; lag_minutes: number; stale_minutes: number };
@@ -115,17 +116,25 @@ export function parseConfig(raw: unknown): SuiteConfig {
   };
   const budget = raw.tool_budget;
   if (budget !== undefined && budget !== null && (typeof budget !== "number" || !(budget > 0))) throw new Error("tool_budget must be a number above 0.");
-  let session_tools: Record<string, string[]> | undefined;
+  let session_tools: Record<string, Record<string, string[]>> | undefined;
   if (raw.session_tools !== undefined) {
-    if (!isObject(raw.session_tools)) throw new Error("session_tools must be { service: [tool, ...] }.");
+    if (!isObject(raw.session_tools) || !Object.keys(raw.session_tools).length) throw new Error("session_tools must be { group: { service: [tool, ...] } }.");
     const known = [...services.map((s) => s.name), `${suite}-ops-mcp`];
-    session_tools = Object.fromEntries(Object.entries(raw.session_tools).map(([name, tools]) => {
-      if (!known.includes(name)) throw new Error(`session_tools names ${name}, which isn't a service in the ${suite} suite.`);
-      if (!Array.isArray(tools) || !tools.length) throw new Error(`session_tools.${name} must list at least one tool.`);
-      const list = tools.map((t, i) => text(t, `session_tools.${name}[${i}]`));
-      const twice = list.find((t, i) => list.indexOf(t) !== i);
-      if (twice) throw new Error(`session_tools.${name} lists ${twice} twice.`);
-      return [name, list];
+    const seen = new Map<string, string>();
+    session_tools = Object.fromEntries(Object.entries(raw.session_tools).map(([group, byService]) => {
+      if (Array.isArray(byService)) throw new Error(`session_tools.${group} is a list of tools: session_tools now puts them in groups, { group: { service: [tool, ...] } }.`);
+      if (!isObject(byService)) throw new Error(`session_tools.${group} must be { service: [tool, ...] }.`);
+      return [group, Object.fromEntries(Object.entries(byService).map(([name, tools]) => {
+        if (!known.includes(name)) throw new Error(`session_tools.${group} names ${name}, which isn't a service in the ${suite} suite.`);
+        if (!Array.isArray(tools) || !tools.length) throw new Error(`session_tools.${group}.${name} must list at least one tool.`);
+        const list = tools.map((t, i) => text(t, `session_tools.${group}.${name}[${i}]`));
+        for (const tool of list) {
+          const where = seen.get(`${name} ${tool}`);
+          if (where) throw new Error(`session_tools lists ${name}'s ${tool} twice (${where} and ${group}).`);
+          seen.set(`${name} ${tool}`, group);
+        }
+        return [name, list];
+      }))];
     }));
   }
   return {
@@ -150,6 +159,15 @@ export function parseConfig(raw: unknown): SuiteConfig {
     } } : {}),
     guidance: Array.isArray(raw.guidance) ? raw.guidance.map((line, i) => text(line, `guidance[${i}]`)) : [],
   };
+}
+
+/** session_tools as one list by service, whatever group each tool is in. */
+export function sessionTools(config: SuiteConfig): Record<string, string[]> {
+  const merged: Record<string, string[]> = {};
+  for (const byService of Object.values(config.session_tools ?? {})) {
+    for (const [name, tools] of Object.entries(byService)) (merged[name] ??= []).push(...tools);
+  }
+  return merged;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): SuiteConfig {

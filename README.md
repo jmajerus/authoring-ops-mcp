@@ -59,12 +59,16 @@ subscribers and checks are read; the routing lines in the instructions (`guidanc
 
 Keep the guidance short: the portal joins every server's instructions and cuts the whole off at a length.
 
-`session_tools` lists, by service, the tools a session for writing needs: what the skills call, plus papers'
-reading tools and this server's `status`, `list_skills`, and `get_skill`. Everything else (curation worklists,
-tagging, terminology admin, most of zotero, ops) is for running the suite, not writing with it. The list is
-what an authoring portal should expose, with a second portal holding everything for admin sessions. This
-server can't read the portal's toggles, so it checks the list instead: a tool the skills call that the list
-leaves out, or a tool the list names that its service no longer lists, is a finding.
+`session_tools` lists the tools a session for writing needs, in named groups, each by service. `core` is what
+the skills call, plus papers' reading tools and this server's `status`, `list_skills`, and `get_skill`.
+`reading` is lookups a writer may want that no skill calls yet: reading notes and PDF annotations, page images,
+the terminology's sets and hierarchy, and checks on a draft. What's left out changes shared data for reasons
+other than the piece (tagging, worklists, terminology proposals, quote edits), runs the suite (findings, status,
+the portal's toggles), deletes or rewrites in bulk, or publishes. The whole list is what an authoring portal
+should expose, with a second portal holding everything for admin sessions. A tool you keep switching the admin
+portal on for while writing belongs in `reading`. This server can't read the portal's toggles, so it checks the
+list instead: a tool the skills call that the list leaves out, or a tool the list names that its service no
+longer lists, is a finding.
 
 ## Skills
 

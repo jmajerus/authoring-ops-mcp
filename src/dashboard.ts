@@ -252,6 +252,13 @@ ${findings.length ? `${lan && v.admin ? `<p>Fixed at ${link(v.admin, `${name} ad
 </body></html>`;
 }
 
+/** "; 52 of them for a working session (37 core, 15 reading)". */
+const sessionLine = (groups: Record<string, number>) => {
+  const counts = Object.entries(groups);
+  const total = counts.reduce((n, [, c]) => n + c, 0);
+  return `; ${total} of them for a working session${counts.length > 1 ? ` (${counts.map(([g, c]) => `${c} ${esc(g)}`).join(", ")})` : ""}`;
+};
+
 export function dashboardPage(s: Snapshot | undefined, suite: string, options: PageOptions & { worklist?: string } = {}): string {
   const { admin = false, lan = false, now = Date.now() } = options;
   const head = pageHead(`${suite} ops${admin ? " admin" : ""}`);
@@ -265,7 +272,7 @@ export function dashboardPage(s: Snapshot | undefined, suite: string, options: P
 ${admin ? adminSection(s, options.worklist) : ""}
 <h2>Services</h2>
 ${servicesTable(s, now, admin, lan)}
-<p class="s">${s.tools_total} tools across the suite${budget}${s.services.some((v) => v.name === `${s.suite}-ops-mcp`) ? "" : `, counting this server's ${s.skills ? "four" : "two"}`}${s.session_tools !== undefined ? `; ${s.session_tools} of them for a working session` : ""}. The portal's own toggles aren't visible from here.</p>
+<p class="s">${s.tools_total} tools across the suite${budget}${s.services.some((v) => v.name === `${s.suite}-ops-mcp`) ? "" : `, counting this server's ${s.skills ? "four" : "two"}`}${s.session_tools ? sessionLine(s.session_tools) : ""}. The portal's own toggles aren't visible from here.</p>
 ${subscribersTable(s, now, admin)}
 ${skillsSection(s)}
 <p class="s" style="margin-top:32px">${esc(s.suite)}-ops-mcp ${VERSION}${admin ? ` · <a href="/">public page</a> · <a href="/api/status">/api/status</a> · <a href="/health">/health</a>` : lan ? ` · <a href="/admin">admin</a>` : ""}</p>

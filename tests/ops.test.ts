@@ -108,7 +108,7 @@ describe("config", () => {
     expect(shipped.subscribers?.lag_minutes).toBe(30);
     // A working session reaches every tool the skills call (the poll checks the vendored copy; this, the one in the repo).
     const used = JSON.parse(fs.readFileSync("skills/tools-used.json", "utf8")) as Record<string, string[]>;
-    for (const [service, tools] of Object.entries(used)) expect(shipped.session_tools?.[service]).toEqual(expect.arrayContaining(tools));
+    for (const [service, tools] of Object.entries(used)) expect(shipped.session_tools?.core[service]).toEqual(expect.arrayContaining(tools));
     expect(shipped.services.find((s) => s.name === "zotero-mcp")!.fork).toMatchObject({ installed: { ssh: expect.stringMatching(/@/) }, deploy_command: expect.any(String) });
   });
   it("takes where to read a fork's installed commit, and refuses the old deploy block", () => {
@@ -369,20 +369,22 @@ describe("skills", () => {
 
   it("checks the working session's tool list against the skills and the listings", async () => {
     const withSession = (session: unknown) => parseConfig({ ...JSON.parse(JSON.stringify(config)), session_tools: session });
-    expect(() => withSession({ "z-mcp": ["one"] })).toThrow(/isn't a service/);
-    expect(() => withSession({ "a-mcp": [] })).toThrow(/at least one/);
-    expect(() => withSession({ "a-mcp": ["one", "one"] })).toThrow(/twice/);
+    expect(() => withSession({ core: { "z-mcp": ["one"] } })).toThrow(/isn't a service/);
+    expect(() => withSession({ core: { "a-mcp": [] } })).toThrow(/at least one/);
+    expect(() => withSession({ core: { "a-mcp": ["one", "one"] } })).toThrow(/twice/);
+    expect(() => withSession({ core: { "a-mcp": ["one"] }, reading: { "a-mcp": ["one"] } })).toThrow(/a-mcp's one twice \(core and reading\)/);
+    expect(() => withSession({ "a-mcp": ["one"] })).toThrow(/group/);
 
-    // Everything fits: the skills' one, a listed tool, and this server's own status (no self row: what it serves).
-    const fits = world(loadSkills(skillsDir()), undefined, withSession({ "a-mcp": ["one"], "b-mcp": ["three"], "test-ops-mcp": ["status", "get_skill"] }));
+    // Everything fits: the skills' one, in either group; a listed tool; this server's own (no self row: what it serves).
+    const fits = world(loadSkills(skillsDir()), undefined, withSession({ core: { "b-mcp": ["three"], "test-ops-mcp": ["status", "get_skill"] }, reading: { "a-mcp": ["one"] } }));
     const s = await fits.poller.poll();
     expect(s.findings).toEqual([]);
-    expect(s.session_tools).toBe(4);
-    expect(statusOf(s)).toMatchObject({ session_tools: 4 });
-    expect(dashboardPage(s, "test", { now: Date.parse("2026-11-16T12:00:00Z") })).toContain("4 of them for a working session");
+    expect(s.session_tools).toEqual({ core: 3, reading: 1 });
+    expect(statusOf(s)).toMatchObject({ session_tools: { core: 3, reading: 1 } });
+    expect(dashboardPage(s, "test", { now: Date.parse("2026-11-16T12:00:00Z") })).toContain("4 of them for a working session (3 core, 1 reading)");
 
     // The skills' one left out, a tool its service doesn't list, and a listing that failed (nothing said about it).
-    const off = world(loadSkills(skillsDir()), undefined, withSession({ "a-mcp": ["two", "gone"], "b-mcp": ["nope"], "test-ops-mcp": ["fetch"] }));
+    const off = world(loadSkills(skillsDir()), undefined, withSession({ core: { "a-mcp": ["two"], "b-mcp": ["nope"], "test-ops-mcp": ["fetch"] }, reading: { "a-mcp": ["gone"] } }));
     off.w.tools["http://b/mcp"] = new Error("HTTP 500");
     expect((await off.poller.poll()).findings.filter((f) => f.id.startsWith("session-tools:")).map((f) => [f.id, f.fix]).sort()).toEqual([
       ["session-tools:gone:a-mcp:gone", "test-ops-mcp (session_tools)"],

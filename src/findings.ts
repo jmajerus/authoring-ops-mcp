@@ -1,4 +1,4 @@
-import type { ServiceConfig, SuiteConfig } from "./config.js";
+import { type ServiceConfig, type SuiteConfig, sessionTools } from "./config.js";
 import type { ForkState } from "./github.js";
 import type { ChecksState, HealthState, StatsState, SubscribersState, ToolsState } from "./probes.js";
 import type { SkillSet } from "./skills.js";
@@ -147,7 +147,7 @@ export function findFindings(
   }
 
   if (skills) found.push(...skillFindings(config, services, skills));
-  if (config.session_tools) found.push(...sessionFindings(config, config.session_tools, services, skills));
+  if (config.session_tools) found.push(...sessionFindings(config, sessionTools(config), services, skills));
 
   const total = toolsTotal(services, skills, !!config.self);
   if (config.tool_budget !== undefined && total > config.tool_budget) {
@@ -166,8 +166,9 @@ export function findFindings(
     .sort((a, b) => (a.severity === b.severity ? a.first_seen.localeCompare(b.first_seen) : a.severity === "fail" ? -1 : 1));
 }
 
-/** How many tools session_tools names, for the status and the dashboard. */
-export const sessionToolCount = (config: SuiteConfig) => Object.values(config.session_tools ?? {}).flat().length;
+/** How many tools each group of session_tools names, for the status and the dashboard. */
+export const sessionToolCounts = (config: SuiteConfig): Record<string, number> =>
+  Object.fromEntries(Object.entries(config.session_tools ?? {}).map(([group, byService]) => [group, Object.values(byService).flat().length]));
 
 /**
  * Does the session's list still fit? A tool the skills call that it leaves out is a tool a skill can't reach in a
