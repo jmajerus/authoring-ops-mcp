@@ -42,25 +42,27 @@ Concept Clusters (`cc-authoring.localdomain`) is a client of the portal. It isn'
 
 ## The suite today
 
-Measured on 2026-12-08. Every service listens on port 8000. Session and Other split each service's tools between
-the suite config's two portals: `authoring` (what a writing session gets) and `authoring-ext` (the rest).
+Measured on 2026-12-08, after the split was applied in Cloudflare. Every service listens on port 8000. The last two
+counts split each service's tools between the two portals, which share none: `authoring` (what every client has,
+and all a writing session needs) and `authoring-ext` (added beside it when needed). Each portal exposes exactly
+its list. Gatus checks every service below each minute.
 
-| Service | `/health` | Tools | Session | Other | Notes |
+| Service | `/health` | Tools | `authoring` | `authoring-ext` | Notes |
 |---|---|---|---|---|---|
 | authoring-ops-mcp | yes | 4 | 3 | 1 | this server |
 | corpus-mcp | yes | 16 | 9 | 7 | admin UI, dashboard |
 | holdings-mcp | yes | 3 | 3 | 0 | cross-service checks at `GET /api/checks` |
 | iasp-mcp | yes | 12 | 5 | 7 | |
 | papers-mcp | yes | 15 | 5 | 10 | |
-| provenance-mcp | yes (`/api/health`) | 1 | 0 | 1 | not in the portal |
+| provenance-mcp | yes (`/api/health`) | 1 | 0 | 1 | |
 | quote-mcp | yes | 11 | 8 | 3 | |
 | terminology-mcp | yes | 16 | 8 | 8 | subscriber registry at `GET /api/subscribers`; its `version` is the changelog head |
-| zotero-mcp | **no** | 35 | 13 | 22 | third party (54yyyu), run from the `lan` fork; needs an MCP session, so it's probed with the SDK client |
+| zotero-mcp | **no** | 35 | 13 | 22 | third party (54yyyu), run from the `lan` fork; needs an MCP session, so it's probed with the SDK client; Gatus checks only that it answers |
 
-That's 113 tools: 54 for a working session and 59 left to admin sessions. On 2026-11-16 it was 94. Since then
-papers-mcp (15) and provenance-mcp (1) joined, corpus-mcp, terminology-mcp, and iasp-mcp gained 6 between them,
-and zotero-mcp dropped from 38 to 35. The portal listed 107 on 2026-12-07: its own three `portal_*` tools, and
-all of these except papers' eight intake tools and provenance's one.
+That's 113 tools: 54 in `authoring` and 59 in `authoring-ext`. On 2026-11-16 it was 94. Since then papers-mcp (15)
+and provenance-mcp (1) joined, corpus-mcp, terminology-mcp, and iasp-mcp gained 6 between them, and zotero-mcp
+dropped from 38 to 35. Before the split, the one portal listed 107 on 2026-12-07: its own three `portal_*` tools,
+and all of these except papers' eight intake tools and provenance's one.
 
 ## Boundaries
 
