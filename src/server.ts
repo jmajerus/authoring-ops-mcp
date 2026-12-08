@@ -4,7 +4,7 @@ import path from "node:path";
 import type { JWTVerifyGetKey } from "jose";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
-import { dashboardPage, servicePage, toolsPage } from "./dashboard.js";
+import { dashboardPage, servicePage, skillsPage, subscribersPage, toolsPage } from "./dashboard.js";
 import { FAVICON } from "./favicon.js";
 import { AccessError, authorizeRequest, isPublicPath, requestAccessConfig, type RequestAccessConfig } from "./http-access.js";
 import { VERSION, createServer } from "./mcp.js";
@@ -14,8 +14,8 @@ import type { Poller } from "./poller.js";
  * Streamable HTTP at /mcp (stateless: a fresh server per request, JSON responses), on holdings-mcp's pattern.
  * /mcp is open on the LAN and, through Cloudflare, to a verified Access token. The public page at / is for
  * anyone the tunnel lets through, with or without a token: it shows nothing a stranger shouldn't see. So is
- * /services/<name>, one service's page (for a third party, the only page it has), and /tools, every tool by the
- * group the suite config puts it in.
+ * /services/<name>, one service's page (for a third party, the only page it has), and the other tabs: /tools,
+ * every tool by the group the suite config puts it in; /skills; and /subscribers.
  * Everything else is LAN only (a 404 through the tunnel): the admin page at /admin and its POST /admin/poll,
  * /health, GET /api/status (the last poll in full), and POST /api/poll (poll now, e.g. after a deploy).
  */
@@ -67,27 +67,31 @@ export function serveHttp(poller: Poller, options: ServeOptions): Promise<http.S
     const url = new URL(req.url ?? "/", "http://localhost");
     try {
       const { via } = await authorizeRequest(req, url.pathname, access, options.accessKeys);
-      if (url.pathname === "/") {
-        if (req.method !== "GET" && req.method !== "HEAD") return void res.writeHead(405, { allow: "GET, HEAD" }).end();
-        const page = dashboardPage(poller.snapshot, poller.config.suite, { lan: via === "lan" });
-        return void res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }).end(req.method === "HEAD" ? undefined : page);
-      }
       if (url.pathname === "/favicon.svg") {
         if (req.method !== "GET" && req.method !== "HEAD") return void res.writeHead(405, { allow: "GET, HEAD" }).end();
         return void res.writeHead(200, { "content-type": "image/svg+xml; charset=utf-8", "cache-control": "public, max-age=86400", "x-content-type-options": "nosniff" })
           .end(req.method === "HEAD" ? undefined : FAVICON);
       }
-      if (url.pathname === "/tools") {
+      // The public tabs. Each page is undefined when the suite has nothing for it (no subscriber registry).
+      const lan = via === "lan";
+      const tabPages: Record<string, () => string | undefined> = {
+        "/": () => dashboardPage(poller.snapshot, poller.config.suite, { lan }),
+        "/tools": () => toolsPage(poller.snapshot, poller.config.suite, { session: poller.config.session_tools, other: poller.config.other_tools }, poller.skills?.toolsUsed, { lan }),
+        "/skills": () => skillsPage(poller.snapshot, poller.config.suite, { lan }),
+        "/subscribers": () => subscribersPage(poller.snapshot, poller.config.suite, { lan }),
+      };
+      const tabPage = Object.hasOwn(tabPages, url.pathname) ? tabPages[url.pathname] : undefined;
+      if (tabPage) {
         if (req.method !== "GET" && req.method !== "HEAD") return void res.writeHead(405, { allow: "GET, HEAD" }).end();
-        if (!poller.snapshot) return void res.writeHead(503, { "content-type": "text/plain; charset=utf-8", "retry-after": "60" }).end("No poll yet.");
-        const page = toolsPage(poller.snapshot, { session: poller.config.session_tools, other: poller.config.other_tools }, poller.skills?.toolsUsed);
+        const page = tabPage();
+        if (!page) return void res.writeHead(404, { "content-type": "text/plain; charset=utf-8" }).end("This suite has no such page.");
         return void res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }).end(req.method === "HEAD" ? undefined : page);
       }
       if (isPublicPath(url.pathname)) {
         if (req.method !== "GET" && req.method !== "HEAD") return void res.writeHead(405, { allow: "GET, HEAD" }).end();
         let name: string;
         try { name = decodeURIComponent(url.pathname.slice("/services/".length)); } catch { return void res.writeHead(404).end(); }
-        const page = poller.snapshot && servicePage(poller.snapshot, name, poller.skills?.toolsUsed?.[name], Date.now(), via === "lan");
+        const page = poller.snapshot && servicePage(poller.snapshot, name, poller.skills?.toolsUsed?.[name], Date.now(), lan);
         if (!page) return void res.writeHead(404, { "content-type": "text/plain; charset=utf-8" }).end("No such service in this suite, or no poll yet.");
         return void res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }).end(req.method === "HEAD" ? undefined : page);
       }
@@ -139,7 +143,7 @@ export function serveHttp(poller: Poller, options: ServeOptions): Promise<http.S
   });
   return new Promise((resolve) => server.listen(options.port, options.host, () => {
     const a = server.address();
-    console.error(`${name} ${VERSION} listening on ${typeof a === "object" && a ? `${a.address}:${a.port}` : options.port} (/, /admin, /mcp, /health)`);
+    console.error(`${name} ${VERSION} listening on ${typeof a === "object" && a ? `${a.address}:${a.port}` : options.port} (/, /tools, /skills, /subscribers, /admin, /mcp, /health)`);
     resolve(server);
   }));
 }

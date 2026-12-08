@@ -7,7 +7,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { describe, expect, it } from "vitest";
 import { parseConfig } from "../src/config.js";
-import { ago, dashboardPage, servicePage, toolsPage } from "../src/dashboard.js";
+import { ago, dashboardPage, servicePage, skillsPage, subscribersPage, toolsPage } from "../src/dashboard.js";
 import { VERSION } from "../src/version.js";
 import { instructions, statusOf } from "../src/mcp.js";
 import { Poller } from "../src/poller.js";
@@ -337,7 +337,9 @@ describe("skills", () => {
       { name: "named", summary: "Name things.", services: ["b-mcp"], missing: [] },
       { name: "survey", summary: "Survey a topic.", services: ["a-mcp"], missing: ["a-mcp check"] },
     ]);
-    const html = dashboardPage(s, "test", { now: Date.parse("2026-11-16T12:00:00Z") });
+    const html = skillsPage(s, "test", { now: Date.parse("2026-11-16T12:00:00Z") });
+    expect(html).toContain(`<a href="/skills" aria-current="page">Skills</a>`);
+    expect(dashboardPage(s, "test", { now: Date.parse("2026-11-16T12:00:00Z") })).toContain(`<a class="card" href="/skills"><strong>2</strong><span class="s">skills at v1.0.0</span><br><span class="pill down"><span class="dot"></span>a tool is gone</span></a>`);
     for (const shown of ["2 skills, calling 3 tools across 2 services", `<a href="https://github.com/me/skills/tree/0123456789abcdef/survey">survey</a>`,
       `<td class="w"><a href="https://a.example/">a</a></td>`, `<td class="w"><a href="/services/b-mcp">b</a></td>`, "1 gone", "a tool is gone"]) expect(html).toContain(shown);
   });
@@ -381,7 +383,8 @@ describe("skills", () => {
     expect(s.findings).toEqual([]);
     expect(s.session_tools).toEqual({ core: 3, reading: 1 });
     expect(statusOf(s)).toMatchObject({ session_tools: { core: 3, reading: 1 } });
-    expect(dashboardPage(s, "test", { now: Date.parse("2026-11-16T12:00:00Z") })).toContain(`; 4 for a working session, <a href="/tools">by group</a>`);
+    expect(dashboardPage(s, "test", { admin: true, now: Date.parse("2026-11-16T12:00:00Z") })).toContain(`; 4 for a working session, <a href="/tools">by group</a>`);
+    expect(dashboardPage(s, "test", { now: Date.parse("2026-11-16T12:00:00Z") })).toContain(`<a class="card" href="/tools"><strong>7</strong><span class="s">tools · 4 for a working session</span><br><span class="pill up"><span class="dot"></span>session list fits</span></a>`);
 
     // The skills' one left out, a tool its service doesn't list, and a listing that failed (nothing said about it).
     const off = world(loadSkills(skillsDir()), undefined, withSession({ core: { "a-mcp": ["two"], "b-mcp": ["nope"], "test-ops-mcp": ["fetch"] }, reading: { "a-mcp": ["gone"] } }));
@@ -403,19 +406,23 @@ describe("skills", () => {
     const s = await sorted.poller.poll();
     expect(s.findings).toEqual([]);
     expect(statusOf(s)).toMatchObject({ session_tools: { core: 2 }, other_tools: { ops: 2, admin: 1 } });
-    expect(dashboardPage(s, "test", { now: Date.parse("2026-11-16T12:00:00Z") })).toContain(`; 2 for a working session and 3 for admin sessions, <a href="/tools">by group</a>`);
+    expect(dashboardPage(s, "test", { admin: true, now: Date.parse("2026-11-16T12:00:00Z") })).toContain(`; 2 for a working session and 3 for admin sessions, <a href="/tools">by group</a>`);
     const lists = { session: sorted.poller.config.session_tools, other: sorted.poller.config.other_tools };
-    const page = toolsPage(s, lists, { "a-mcp": ["one"] }, Date.parse("2026-11-16T12:00:00Z"));
+    const page = toolsPage(s, "test", lists, { "a-mcp": ["one"] }, { now: Date.parse("2026-11-16T12:00:00Z") });
     for (const shown of ["every tool sorted", `<strong>2</strong><span class="s">for a working session</span>`, `<strong>3</strong><span class="s">for admin sessions</span>`,
       `<a href="#core">core</a>`, `<h2 id="ops">ops <span class="s">admin sessions · 2</span></h2>`,
       `<td><a href="https://a.example/">a</a></td><td><code>one</code></td><td>called by the skills</td>`,
       `<td><a href="/services/b-mcp">b</a></td><td><code>three</code></td><td></td>`]) expect(page).toContain(shown);
     expect(page).not.toContain("Not sorted");
+    // A suite with no subscriber registry has no such tab, and no page behind it.
+    const noRegistry = { ...s, subscribers: undefined };
+    expect(subscribersPage(noRegistry, "test")).toBeUndefined();
+    expect(dashboardPage(noRegistry, "test")).not.toContain(`href="/subscribers"`);
 
     // b-mcp adds four, and drops three; a failed listing says nothing.
     sorted.w.tools["http://b/mcp"] = ["four"];
     const changed = await sorted.poller.poll(true);
-    const after = toolsPage(changed, lists, {}, Date.parse("2026-11-16T12:00:00Z"));
+    const after = toolsPage(changed, "test", lists, {}, { now: Date.parse("2026-11-16T12:00:00Z") });
     for (const shown of ["1 not listed by their service", "not listed by its service", `<h2 id="rest">Not sorted`, `<code>four</code>`]) expect(after).toContain(shown);
     expect(changed.findings.map((f) => [f.id, f.fix]).sort()).toEqual([
       ["other-tools:gone:b-mcp:three", "test-ops-mcp (other_tools)"],
@@ -489,7 +496,8 @@ describe("the server", () => {
       const page = await (await fetch(`${base}/`)).text();
       expect(page).toContain("a-mcp");
       expect(page).toContain("uncommitted changes");
-      expect(page).toContain("me/skills at v1.0.0 (0123456)");
+      expect(await (await fetch(`${base}/skills`)).text()).toContain("me/skills at v1.0.0 (0123456)");
+      expect(page).toContain(`<a class="card" href="/skills">`);
       expect(page).not.toContain("<b>1</b>");
       expect(await (await fetch(`${base}/health`)).json()).toMatchObject({ ok: true, service: "test-ops-mcp", deployed: null, skills: { ref: "v1.0.0", count: 1 }, findings: { fail: 0, drift: 1 } });
       expect((await fetch(`${base}/api/poll`)).status).toBe(405);
@@ -536,6 +544,16 @@ describe("the server", () => {
       expect(open).toContain("2 need attention");
       expect(open).toContain("1 needs attention");
       for (const hidden of ["ECONNREFUSED", "10.0.0.9", "localdomain", "http://h/worklist", "/admin", "/api/status", "Poll now", "github.com", `href="http://h/worklist"`]) expect(open).not.toContain(hidden);
+      // So are the other tabs: the subscribers page says who is blocked, not what it said.
+      for (const tab of ["/tools", "/skills", "/subscribers"]) {
+        const res = await fetch(`${base}${tab}`, { headers: { "cf-ray": "x" } });
+        expect(res.status).toBe(200);
+        const body = await res.text();
+        for (const hidden of ["10.0.0.9", "/admin", "ECONNREFUSED"]) expect(body).not.toContain(hidden);
+        expect(body).toContain(`<a href="${tab}" aria-current="page">`);
+      }
+      expect(await (await fetch(`${base}/subscribers`, { headers: { "cf-ray": "x" } })).text()).toContain(`<td>A</td><td><span class="pill down"><span class="dot"></span>blocked</span>`);
+      expect(open).toContain(`<a class="card" href="/subscribers"><strong>1</strong><span class="s">terminology subscribers</span><br><span class="pill down"><span class="dot"></span>1 blocked</span></a>`);
       // The service's own page names them, but keeps the detail and links for the LAN.
       const page = await (await fetch(`${base}/services/a-mcp`, { headers: { "cf-ray": "x" } })).text();
       expect(page).toContain("A is blocked on the terminology.");
@@ -553,7 +571,7 @@ describe("the server", () => {
       expect((await fetch(`${base}/`, { headers: { "cf-ray": "x", "cf-access-jwt-assertion": "forged" } })).status).toBe(503);
       expect((await fetch(`${base}/`, { method: "POST", headers: { "cf-ray": "x" } })).status).toBe(405);
 
-      expect(await (await fetch(`${base}/`)).text()).toContain(`<a href="/admin">admin</a>`);
+      expect(await (await fetch(`${base}/`)).text()).toContain(`<a href="/admin">Admin</a>`);
       const admin = await (await fetch(`${base}/admin`)).text();
       for (const shown of ["ECONNREFUSED", "10.0.0.9", "http://a.localdomain/admin", "http://h/worklist", "Poll now", "https://github.com/me/a-mcp/commit/abcdef0", `<a href="https://portal.example/">The portal</a>`]) expect(admin).toContain(shown);
 
@@ -766,5 +784,6 @@ describe("the server", () => {
     expect([ago("2026-11-16T11:59:50Z", now), ago("2026-11-16T11:15:00Z", now), ago("2026-11-16T07:00:00Z", now), ago("2026-11-09T12:00:00Z", now), ago(null, now)])
       .toEqual(["just now", "45 min", "5 h", "7 d", ""]);
     expect(dashboardPage(undefined, "x")).toContain("first poll");
+    for (const page of [toolsPage(undefined, "x", {}), skillsPage(undefined, "x"), subscribersPage(undefined, "x")!]) expect(page).toContain("first poll");
   });
 });

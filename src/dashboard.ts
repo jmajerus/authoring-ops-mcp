@@ -55,7 +55,11 @@ code{font:.86rem ui-monospace,monospace}
 ul{margin:4px 0 0;padding-left:1.2rem}
 .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(9rem,1fr));gap:10px;margin:8px 0 12px}
 .card{border:1px solid var(--border);background:var(--surface);border-radius:10px;padding:12px 14px}
-.card strong{display:block;font-size:1.5rem;line-height:1.3;font-variant-numeric:tabular-nums}`;
+.card strong{display:block;font-size:1.5rem;line-height:1.3;font-variant-numeric:tabular-nums}
+a.card{display:block;color:inherit;text-decoration:none}a.card:hover{border-color:var(--mut)}a.card .pill{margin-top:6px}
+.tabs{display:flex;flex-wrap:wrap;gap:2px;margin:0 0 20px;padding-bottom:8px;border-bottom:1px solid var(--border)}
+.tabs a{color:inherit;text-decoration:none;padding:4px 12px;border-radius:6px;font-size:.92rem}
+.tabs a:hover{background:var(--surface)}.tabs a[aria-current="page"]{background:var(--surface);border:1px solid var(--border);font-weight:600}`;
 
 /**
  * The service a finding's fix belongs to: the first service its owner names, by name or repository. A check that
@@ -123,22 +127,36 @@ function elsewhere(s: Snapshot): string {
   return `<p>${attention(rest.length)} <span class="s">outside the services: ${esc(where.join("; "))}</span></p>`;
 }
 
-function subscribersTable(s: Snapshot, now: number, admin: boolean): string {
+/** How the terminology's subscribers stand: for the subscribers page and its card on the overview. */
+function subscribersState(s: Snapshot): string {
   const subs = s.subscribers;
   if (!subs) return "";
-  if (!subs.ok) return `<h2>Terminology subscribers</h2><p>${pill("down", "unreadable")}${admin ? ` <span class="s">${esc(subs.error)}</span>` : ""}</p>`;
+  if (!subs.ok) return pill("down", "unreadable");
+  const blocked = subs.items.filter((u) => u.blocked).length, behind = subs.items.filter((u) => !u.blocked && u.pending).length;
+  return blocked ? pill("down", `${blocked} blocked`) : behind ? pill("stale", `${behind} behind`) : pill("up", "all current");
+}
+
+function subscribersTable(s: Snapshot, now: number, admin: boolean, heading: "h1" | "h2" = "h2"): string {
+  const subs = s.subscribers;
+  if (!subs) return "";
+  if (!subs.ok) return `<${heading}>Terminology subscribers</${heading}><p>${pill("down", "unreadable")}${admin ? ` <span class="s">${esc(subs.error)}</span>` : ""}</p>`;
   const rows = subs.items.map((u) => {
     const state = u.blocked ? pill("down", "blocked") : u.pending ? pill("stale", `${u.pending} behind`) : pill("up", "current");
     return `<tr><td>${esc(u.label)}</td><td>${state}</td><td>${esc(u.schemes.join(", "))}</td><td>${time(u.last_seen, now)}</td><td class="w s">${admin ? esc(u.blocked ?? "") : ""}</td></tr>`;
   }).join("\n");
-  return `<h2>Terminology subscribers${subs.head !== undefined ? ` <span class="s">head ${esc(subs.head)}</span>` : ""}</h2>
+  return `<${heading}>Terminology subscribers${subs.head !== undefined ? ` <span class="s">head ${esc(subs.head)}</span>` : ""}</${heading}>
 <div class="wrap"><table><thead><tr><th>Subscriber</th><th>State</th><th>Schemes</th><th>Last seen</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 
-function skillsSection(s: Snapshot): string {
-  if (!s.skills) return `<h2>Skills</h2><p class="s">This release carries none.</p>`;
+/** Whether every tool the skills call is still listed: for the skills page and its card on the overview. */
+function skillsState(s: Snapshot): string {
   const drift = s.findings.filter((f) => f.id.startsWith("skills:"));
-  const state = drift.some((f) => f.severity === "fail") ? pill("down", "a tool is gone") : drift.length ? pill("stale", "tool list out of step") : pill("up", "every tool they call is listed");
+  return drift.some((f) => f.severity === "fail") ? pill("down", "a tool is gone") : drift.length ? pill("stale", "tool list out of step") : pill("up", "every tool they call is listed");
+}
+
+function skillsSection(s: Snapshot, heading: "h1" | "h2" = "h2"): string {
+  if (!s.skills) return `<${heading}>Skills</${heading}><p class="s">This release carries none.</p>`;
+  const state = skillsState(s);
   const { version, list } = s.skills;
   // The skills repository is public: each name links to the skill as this release carries it.
   const at = version.repo ? `https://github.com/${version.repo}/tree/${encodeURIComponent(version.commit ?? version.ref)}` : undefined;
@@ -150,7 +168,7 @@ function skillsSection(s: Snapshot): string {
   const rows = list.map((k) => `<tr><td>${at ? link(`${at}/${encodeURIComponent(k.name)}`, k.name) : esc(k.name)}</td><td class="w">${esc(k.summary)}</td>
 <td class="w">${k.services.map(service).join(", ")}</td><td>${k.missing.length ? pill("down", `${k.missing.length} gone`) : pill("up", "ok")}</td></tr>`).join("\n");
   const services = new Set(list.flatMap((k) => k.services)).size;
-  return `<h2>Skills <span class="s">${esc(versionLabel(version))}</span></h2>
+  return `<${heading}>Skills <span class="s">${esc(versionLabel(version))}</span></${heading}>
 <p>${state} <span class="s">${list.length} skill${list.length === 1 ? "" : "s"}, calling ${s.skills.tools_checked} tools across ${services} service${services === 1 ? "" : "s"}. Installed in a client, or read from this server's <code>list_skills</code> and <code>get_skill</code>.</span></p>
 <div class="wrap"><table><thead><tr><th>Skill</th><th>What it does</th><th>Calls</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`;
 }
@@ -221,6 +239,24 @@ export const servicePath = (name: string) => `/services/${encodeURIComponent(nam
 const pageHead = (title: string) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="refresh" content="60"><title>${esc(title)}</title><link rel="icon" href="/favicon.svg" type="image/svg+xml"><style>${STYLE}</style></head><body>`;
 
+export type Tab = "overview" | "tools" | "skills" | "subscribers" | "admin";
+
+/**
+ * The row of tabs across the top of every page. Subscribers only for a suite that has a registry (or before the
+ * first poll says); Admin only on the LAN, where it opens.
+ */
+function tabs(current: Tab | undefined, s: Snapshot | undefined, lan: boolean): string {
+  const all: [Tab, string, string][] = [["overview", "Overview", "/"], ["tools", "Tools", "/tools"], ["skills", "Skills", "/skills"]];
+  if (!s || s.subscribers) all.push(["subscribers", "Subscribers", "/subscribers"]);
+  if (lan || current === "admin") all.push(["admin", "Admin", "/admin"]);
+  return `<nav class="tabs" aria-label="Pages">${all.map(([tab, label, href]) => `<a href="${href}"${tab === current ? ' aria-current="page"' : ""}>${label}</a>`).join("")}</nav>`;
+}
+
+/** The head of a page and its tabs; before the first poll, the whole page says so. */
+const top = (title: string, current: Tab | undefined, s: Snapshot | undefined, lan: boolean) => `${pageHead(title)}${tabs(current, s, lan)}`;
+const waiting = (suite: string, title: string, current: Tab, lan: boolean) =>
+  `${top(`${title} · ${suite} suite`, current, undefined, lan)}<h1>${esc(title)}</h1><p class="s">The first poll is still running. This page reloads by itself.</p></body></html>`;
+
 /**
  * One service, as this server sees it from the last poll: up or down, its version and tools, which of them the
  * skills call, and its findings. Public, so as safe as the public page: summaries only, no addresses or errors.
@@ -241,7 +277,7 @@ export function servicePage(s: Snapshot, name: string, toolsUsed: string[] = [],
     v.upstream ? link(v.upstream, "its project") : "",
     v.public ? link(v.public, "its own page") : "",
   ].filter(Boolean).join(" · ");
-  return `${pageHead(`${name} · ${s.suite} suite`)}<p class="s"><a href="/">${esc(s.suite)} suite</a></p>
+  return `${top(`${name} · ${s.suite} suite`, undefined, s, lan)}
 <h1>${esc(name)} ${pill(v.up ? "up" : "down", v.up ? "up" : "down")} <span class="s">for ${time(v.since, now)}</span></h1>
 <p class="s">${about ? `${about}. ` : ""}${polled(s.polled_at, now)} Reloads every minute.</p>
 ${v.stats ? statsSection(v.stats, v.stats.owner?.split("/").pop(), now) : ""}
@@ -268,8 +304,10 @@ type ToolGroups = Record<string, Record<string, string[]>>;
  * what it goes without (other_tools), group by group, with which of them the skills call and any a list names
  * that its service no longer lists. Public, as the service pages are: tool names only.
  */
-export function toolsPage(s: Snapshot, lists: { session?: ToolGroups; other?: ToolGroups }, toolsUsed: Record<string, string[]> = {}, now = Date.now()): string {
-  const head = `${pageHead(`tools · ${s.suite} suite`)}<p class="s"><a href="/">${esc(s.suite)} suite</a></p>`;
+export function toolsPage(s: Snapshot | undefined, suite: string, lists: { session?: ToolGroups; other?: ToolGroups }, toolsUsed: Record<string, string[]> = {}, options: PageOptions = {}): string {
+  const { lan = false, now = Date.now() } = options;
+  if (!s) return waiting(suite, "Tools", "tools", lan);
+  const head = top(`tools · ${s.suite} suite`, "tools", s, lan);
   const short = (name: string) => name.replace(/-mcp$/, "");
   const serviceLink = (name: string) => {
     const v = s.services.find((x) => x.name === name);
@@ -335,22 +373,63 @@ ${sections.join("\n")}
 </body></html>`;
 }
 
+/** The skills tab: what each skill does, the services it works through, and whether its tools are still there. */
+export function skillsPage(s: Snapshot | undefined, suite: string, options: PageOptions = {}): string {
+  const { lan = false, now = Date.now() } = options;
+  if (!s) return waiting(suite, "Skills", "skills", lan);
+  return `${top(`skills · ${s.suite} suite`, "skills", s, lan)}
+${skillsSection(s, "h1")}
+<p class="s">${polled(s.polled_at, now)}</p>
+</body></html>`;
+}
+
+/** The subscribers tab: each subscriber to the terminology, how far behind it is, and when it last asked. Undefined
+ *  for a suite with no registry. */
+export function subscribersPage(s: Snapshot | undefined, suite: string, options: PageOptions = {}): string | undefined {
+  const { lan = false, now = Date.now() } = options;
+  if (!s) return waiting(suite, "Terminology subscribers", "subscribers", lan);
+  if (!s.subscribers) return undefined;
+  return `${top(`subscribers · ${s.suite} suite`, "subscribers", s, lan)}
+${subscribersTable(s, now, false, "h1")}
+<p class="s">${polled(s.polled_at, now)} Each subscriber asks the terminology for changes since the version it last applied; one behind for a while, or blocked on a change it can't apply, is a finding.</p>
+</body></html>`;
+}
+
+/** The overview's cards: one for each of the other tabs, its count and how it stands. */
+function tabCards(s: Snapshot): string {
+  const card = (href: string, n: number | string, label: string, state: string) =>
+    `<a class="card" href="${href}"><strong>${esc(n)}</strong><span class="s">${esc(label)}</span>${state ? `<br>${state}` : ""}</a>`;
+  const toolFindings = s.findings.filter((f) => /^(session-tools|other-tools|tools):|^tool-budget$/.test(f.id)).length;
+  const sum = (groups?: Record<string, number>) => Object.values(groups ?? {}).reduce((n, c) => n + c, 0);
+  const toolState = toolFindings ? pill("stale", `${toolFindings} to sort out`) : s.session_tools ? pill("up", s.other_tools ? "every tool sorted" : "session list fits") : "";
+  return `<div class="cards">
+${card("/tools", s.tools_total, s.session_tools ? `tools · ${sum(s.session_tools)} for a working session` : "tools", toolState)}
+${s.skills ? card("/skills", s.skills.names.length, `skills at ${s.skills.version.ref}`, skillsState(s)) : card("/skills", 0, "skills in this release", "")}
+${s.subscribers ? card("/subscribers", s.subscribers.items.length, "terminology subscribers", subscribersState(s)) : ""}
+</div>`;
+}
+
 export function dashboardPage(s: Snapshot | undefined, suite: string, options: PageOptions & { worklist?: string } = {}): string {
   const { admin = false, lan = false, now = Date.now() } = options;
-  const head = pageHead(`${suite} ops${admin ? " admin" : ""}`);
-  if (!s) return `${head}<h1>${esc(suite)} suite</h1><p class="s">The first poll is still running. This page reloads by itself.</p></body></html>`;
+  const tab: Tab = admin ? "admin" : "overview";
+  if (!s) return `${top(`${suite} ops${admin ? " admin" : ""}`, tab, undefined, lan || admin)}<h1>${esc(suite)} suite</h1><p class="s">The first poll is still running. This page reloads by itself.</p></body></html>`;
   const down = s.services.filter((v) => !v.up).length;
   const open = s.findings.length;
   const overall = down ? pill("down", `${down} down`) : open ? attention(open) : pill("up", "all up");
   const budget = s.tool_budget !== undefined ? ` of a budget of ${s.tool_budget}` : "";
-  return `${head}<h1>${esc(s.suite)} suite${admin ? " admin" : ""} ${overall}</h1>
+  // The overview sends the rest to their tabs; the admin page keeps everything on one page, for whoever is fixing it.
+  const rest = admin
+    ? `<p class="s">${s.tools_total} tools across the suite${budget}${s.services.some((v) => v.name === `${s.suite}-ops-mcp`) ? "" : `, counting this server's ${s.skills ? "four" : "two"}`}${sessionLine(s)}. The portal's own toggles aren't visible from here.</p>
+${subscribersTable(s, now, admin)}
+${skillsSection(s)}`
+    : tabCards(s);
+  return `${top(`${suite} ops${admin ? " admin" : ""}`, tab, s, lan || admin)}
+<h1>${esc(s.suite)} suite${admin ? " admin" : ""} ${overall}</h1>
 <p class="s">${polled(s.polled_at, now)} ${s.portal ? `Portal: ${portalLink(s.portal)}. ` : ""}Reloads every minute. This page reads and reports; it changes nothing.</p>
 ${admin ? adminSection(s, options.worklist) : ""}
 <h2>Services</h2>
 ${servicesTable(s, now, admin, lan)}
-<p class="s">${s.tools_total} tools across the suite${budget}${s.services.some((v) => v.name === `${s.suite}-ops-mcp`) ? "" : `, counting this server's ${s.skills ? "four" : "two"}`}${sessionLine(s)}. The portal's own toggles aren't visible from here.</p>
-${subscribersTable(s, now, admin)}
-${skillsSection(s)}
-<p class="s" style="margin-top:32px">${esc(s.suite)}-ops-mcp ${VERSION}${admin ? ` · <a href="/">public page</a> · <a href="/api/status">/api/status</a> · <a href="/health">/health</a>` : lan ? ` · <a href="/admin">admin</a>` : ""}</p>
+${rest}
+<p class="s" style="margin-top:32px">${esc(s.suite)}-ops-mcp ${VERSION}${admin ? ` · <a href="/api/status">/api/status</a> · <a href="/health">/health</a>` : ""}</p>
 </body></html>`;
 }
