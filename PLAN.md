@@ -240,6 +240,10 @@ The two skill tools are registered only when the release carries skills.
 - **Tool budget**: what number should the portal total be held under? Set `tool_budget` in the suite config
   to get a finding when it's passed. Ways to trim zotero-mcp without a fork: `ZOTERO_MCP_TOOLSETS` upstream,
   the portal's per-tool toggles, and Code Mode.
+  2026-12-07: the portal listed 107 (104 from the servers, plus its three `portal_*`), against the 113 the suite
+  lists: papers' eight intake tools and provenance's one weren't exposed. The answer taken instead of a budget:
+  split by purpose. `session_tools` names the 37 a writing session needs, for an authoring portal; an admin
+  portal keeps everything. Setting up the two portals is still to do, in the Cloudflare dashboard.
 - **Alerts**: dashboard only, or also a push (email, ntfy) when a service has been down for N minutes?
   Nothing watches this server either: if it's down, the dashboard is.
 - **Concept Clusters**: it appears as a subscriber, and a finding about it names `concept-clusters` as the

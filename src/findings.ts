@@ -147,6 +147,7 @@ export function findFindings(
   }
 
   if (skills) found.push(...skillFindings(config, services, skills));
+  if (config.session_tools) found.push(...sessionFindings(config, config.session_tools, services, skills));
 
   const total = toolsTotal(services, skills, !!config.self);
   if (config.tool_budget !== undefined && total > config.tool_budget) {
@@ -163,6 +164,41 @@ export function findFindings(
   store.keep(services.map((s) => s.name), found.map((c) => c.id));
   return findings.filter((f) => f.due).map((f) => f.finding)
     .sort((a, b) => (a.severity === b.severity ? a.first_seen.localeCompare(b.first_seen) : a.severity === "fail" ? -1 : 1));
+}
+
+/** How many tools session_tools names, for the status and the dashboard. */
+export const sessionToolCount = (config: SuiteConfig) => Object.values(config.session_tools ?? {}).flat().length;
+
+/**
+ * Does the session's list still fit? A tool the skills call that it leaves out is a tool a skill can't reach in a
+ * portal set up from it; a tool it names that its service no longer lists is a toggle with nothing behind it.
+ * This server's own tools are its row when it has one, and what it serves otherwise.
+ */
+function sessionFindings(config: SuiteConfig, session: Record<string, string[]>, services: ServiceState[], skills?: SkillSet): Candidate[] {
+  const fix = `${config.self?.repo ?? `${config.suite}-ops-mcp`} (session_tools)`;
+  const self = `${config.suite}-ops-mcp`;
+  const found: Candidate[] = [];
+  for (const [name, tools] of Object.entries(session)) {
+    const service = services.find((s) => s.name === name);
+    const listed = service ? (service.tools?.ok ? service.tools.names : undefined) : name === self ? ownToolNames(skills) : undefined;
+    if (!listed) continue;
+    for (const tool of tools.filter((t) => !listed.includes(t))) {
+      found.push({ id: `session-tools:gone:${name}:${tool}`, severity: "drift", fix, summary: `session_tools names ${name}'s ${tool}, which ${name} doesn't list.` });
+    }
+  }
+  if (skills?.toolsUsed) {
+    const repo = skills.version.repo ?? "the skills repository";
+    for (const [name, tools] of Object.entries(skills.toolsUsed)) {
+      if (name !== self && !services.some((s) => s.name === name)) continue; // skills:service says so already
+      for (const tool of tools.filter((t) => !session[name]?.includes(t))) {
+        found.push({
+          id: `session-tools:skill:${name}:${tool}`, severity: "drift", fix: `${fix}; or ${repo}, if the skills shouldn't need it`,
+          summary: `The skills call ${name}'s ${tool}, which session_tools leaves out, so a working session can't reach it.`,
+        });
+      }
+    }
+  }
+  return found;
 }
 
 /**

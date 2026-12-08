@@ -33,6 +33,10 @@ export interface SuiteConfig {
   portal?: string;
   /** The portal's total tool count to stay under. Unset: the total is shown and nothing is reported. */
   tool_budget?: number;
+  /** The tools a working session needs, by service (this server is `<suite>-ops-mcp`): what a portal for writing,
+   *  rather than running, the suite should expose. Each poll checks it against the skills' tools-used.json and
+   *  against each listing; the portal's own toggles can't be read from here. Unset: nothing is checked. */
+  session_tools?: Record<string, string[]>;
   services: ServiceConfig[];
   /** A terminology registry (GET → { head|version, subscribers: [...] }). */
   subscribers?: { url: string; owner: string; lag_minutes: number; stale_minutes: number };
@@ -111,10 +115,24 @@ export function parseConfig(raw: unknown): SuiteConfig {
   };
   const budget = raw.tool_budget;
   if (budget !== undefined && budget !== null && (typeof budget !== "number" || !(budget > 0))) throw new Error("tool_budget must be a number above 0.");
+  let session_tools: Record<string, string[]> | undefined;
+  if (raw.session_tools !== undefined) {
+    if (!isObject(raw.session_tools)) throw new Error("session_tools must be { service: [tool, ...] }.");
+    const known = [...services.map((s) => s.name), `${suite}-ops-mcp`];
+    session_tools = Object.fromEntries(Object.entries(raw.session_tools).map(([name, tools]) => {
+      if (!known.includes(name)) throw new Error(`session_tools names ${name}, which isn't a service in the ${suite} suite.`);
+      if (!Array.isArray(tools) || !tools.length) throw new Error(`session_tools.${name} must list at least one tool.`);
+      const list = tools.map((t, i) => text(t, `session_tools.${name}[${i}]`));
+      const twice = list.find((t, i) => list.indexOf(t) !== i);
+      if (twice) throw new Error(`session_tools.${name} lists ${twice} twice.`);
+      return [name, list];
+    }));
+  }
   return {
     suite, services,
     portal: httpUrl(raw.portal, "portal"),
     ...(typeof budget === "number" ? { tool_budget: budget } : {}),
+    ...(session_tools ? { session_tools } : {}),
     ...(isObject(raw.subscribers) ? { subscribers: {
       url: httpUrl(raw.subscribers.url, "subscribers.url", true), owner: text(raw.subscribers.owner, "subscribers.owner"),
       lag_minutes: minutes(raw.subscribers.lag_minutes, 30, "subscribers.lag_minutes"),

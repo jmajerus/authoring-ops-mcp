@@ -41,6 +41,7 @@ uses that copy instead.
 | A cross-service check with items waiting on the worklist: one line for each service whose data the fix changes, counting its items and linked to the worklist of just those (`?owner=`). From a feed without per-owner counts, one line a check, credited to the first service its fix names | as the check says | holdings-mcp's `/api/checks` |
 | A tool the skills call that its service no longer lists, or one they call that `tools-used.json` misses | fail / drift | the skills' `tools-used.json`, against each listing |
 | More tools across the suite than `tool_budget`, when the suite config sets one | drift | the listings |
+| A tool the skills call that `session_tools` leaves out, or one it names that its service doesn't list | drift | the skills' `tools-used.json` and the listings, against the suite config |
 | A service's numbers that can't be read for five minutes | drift | its `stats` source |
 | Commits on a fork's branch that the service doesn't run yet (after an hour), or a service running a commit that isn't on its branch | drift | GitHub, against the commit read from the service's server |
 
@@ -54,9 +55,16 @@ every service, so one answer covers the suite. A source it can't read is a findi
 repository, its admin and public pages, a third party's project (`upstream`), and the fork it runs, if any
 (`fork`: `{ repo, branch, installed, deploy_command }`, where `installed` says where to read the commit the server runs and `deploy_command` is what a finding tells the fork's owner to run), and where
 another service keeps its numbers (`stats`: `{ url, owner }`; zotero-mcp's are holdings-mcp's `/api/zotero/stats`); where the
-subscribers and checks are read; the routing lines in the instructions (`guidance`); the tool budget; and the skills ref a release carries. The code names none of them. `OPS_SUITE` chooses the file.
+subscribers and checks are read; the routing lines in the instructions (`guidance`); the tool budget; the tools a working session needs (`session_tools`, below); and the skills ref a release carries. The code names none of them. `OPS_SUITE` chooses the file.
 
 Keep the guidance short: the portal joins every server's instructions and cuts the whole off at a length.
+
+`session_tools` lists, by service, the tools a session for writing needs: what the skills call, plus papers'
+reading tools and this server's `status`, `list_skills`, and `get_skill`. Everything else (curation worklists,
+tagging, terminology admin, most of zotero, ops) is for running the suite, not writing with it. The list is
+what an authoring portal should expose, with a second portal holding everything for admin sessions. This
+server can't read the portal's toggles, so it checks the list instead: a tool the skills call that the list
+leaves out, or a tool the list names that its service no longer lists, is a finding.
 
 ## Skills
 

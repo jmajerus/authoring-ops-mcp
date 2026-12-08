@@ -59,6 +59,7 @@ export function statusOf(s: Snapshot) {
     ...(s.skills ? { skills: { ref: s.skills.version.ref, ...(s.skills.version.commit ? { commit: s.skills.version.commit.slice(0, 7) } : {}), count: s.skills.names.length } } : {}),
     tools_total: s.tools_total,
     ...(s.tool_budget !== undefined ? { tool_budget: s.tool_budget } : {}),
+    ...(s.session_tools !== undefined ? { session_tools: s.session_tools } : {}),
     findings: { fail: s.findings.filter((f) => f.severity === "fail").length, drift: s.findings.filter((f) => f.severity === "drift").length },
   };
 }
@@ -69,14 +70,14 @@ export function createServer(poller: Poller): McpServer {
 
   server.registerTool("status", {
     title: "Suite status",
-    description: "Every service in the suite in one answer: up or down and since when, version, deployed branch and commit, how many tools it lists, and, for a service run from a fork, how far the fork is ahead of and behind upstream (checked hourly); each terminology subscriber's lag; the suite's tool total; and the count of open findings (list them with findings). From the last poll, at most a minute or so old.",
+    description: "Every service in the suite in one answer: up or down and since when, version, deployed branch and commit, how many tools it lists, and, for a service run from a fork, how far the fork is ahead of and behind upstream (checked hourly); each terminology subscriber's lag; the suite's tool total, and how many of those a working session needs; and the count of open findings (list them with findings). From the last poll, at most a minute or so old.",
     inputSchema: {},
     annotations: readOnly,
   }, async () => json(statusOf(await poller.current())));
 
   server.registerTool("findings", {
     title: "Open findings",
-    description: "What needs attention across the suite, worst and oldest first: services that are down, deployed from a branch, or deployed with uncommitted changes; subscribers behind or blocked on the terminology; tools the skills call that a service no longer lists; and one line for each cross-service check that isn't passing (the detail is at its link). Each has a severity (fail: wrong now; drift: healing or waiting for a person), who owns the fix, and when it was first seen.",
+    description: "What needs attention across the suite, worst and oldest first: services that are down, deployed from a branch, or deployed with uncommitted changes; subscribers behind or blocked on the terminology; tools the skills call that a service no longer lists, or that the working session's tool list leaves out; and one line for each cross-service check that isn't passing (the detail is at its link). Each has a severity (fail: wrong now; drift: healing or waiting for a person), who owns the fix, and when it was first seen.",
     inputSchema: {},
     annotations: readOnly,
   }, async () => {

@@ -2,6 +2,16 @@
   "suite": "authoring",
   "portal": "https://authoring.majerus.us/mcp",
   "self": { "repo": "jmajerus/authoring-ops-mcp", "admin": "http://authoring-ops-mcp.localdomain:8000/admin" },
+  "session_tools": {
+    "authoring-ops-mcp": ["status", "list_skills", "get_skill"],
+    "holdings-mcp": ["find_work", "get_work", "status"],
+    "corpus-mcp": ["search_corpus", "read_book", "get_book_outline", "cite_passage", "pin_citekey", "list_shelves", "list_books", "status"],
+    "papers-mcp": ["search_papers", "read_paper", "get_paper_outline", "cite_passage"],
+    "quote-mcp": ["search_quotes", "get_quote", "get_concept", "list_concepts", "add_quote", "cite_quote", "propose_quote_fix"],
+    "terminology-mcp": ["search_terms", "get_term", "get_graph", "list_sets"],
+    "zotero-mcp": ["zotero_search_items", "zotero_get_item_metadata", "zotero_add_item", "zotero_update_item", "zotero_write_capabilities"],
+    "iasp-mcp": ["get_authoring_guide", "validate_markdown", "render_document"]
+  },
   "guidance": [
     "To find a work (a book, an article, anything the owner has), start with holdings' find_work: it says what form the work is held in and which tools to call next. corpus searches and reads the e-books' text; papers searches, reads, and cites the papers' PDFs and brings new papers in; quote holds saved quotes and cites them; terminology holds the concepts; zotero files and edits bibliographic records; iasp validates and renders a marked-up draft.",
     "Before writing prose for the owner (an article, a lesson, an essay), survey the library on its subject first (source-survey skill), then use the web for what it lacks. How much of the library to cite or quote is the writer's call; say what the survey found and what was used.",
