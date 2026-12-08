@@ -41,7 +41,7 @@ uses that copy instead.
 | A cross-service check with items waiting on the worklist: one line for each service whose data the fix changes, counting its items and linked to the worklist of just those (`?owner=`). From a feed without per-owner counts, one line a check, credited to the first service its fix names | as the check says | holdings-mcp's `/api/checks` |
 | A tool the skills call that its service no longer lists, or one they call that `tools-used.json` misses | fail / drift | the skills' `tools-used.json`, against each listing |
 | More tools across the suite than `tool_budget`, when the suite config sets one | drift | the listings |
-| A tool the skills call that `session_tools` leaves out, or one it names that its service doesn't list | drift | the skills' `tools-used.json` and the listings, against the suite config |
+| A tool the skills call that `session_tools` leaves out; one `session_tools` or `other_tools` names that its service doesn't list; one a service lists that neither has | drift | the skills' `tools-used.json` and the listings, against the suite config |
 | A service's numbers that can't be read for five minutes | drift | its `stats` source |
 | Commits on a fork's branch that the service doesn't run yet (after an hour), or a service running a commit that isn't on its branch | drift | GitHub, against the commit read from the service's server |
 
@@ -55,20 +55,27 @@ every service, so one answer covers the suite. A source it can't read is a findi
 repository, its admin and public pages, a third party's project (`upstream`), and the fork it runs, if any
 (`fork`: `{ repo, branch, installed, deploy_command }`, where `installed` says where to read the commit the server runs and `deploy_command` is what a finding tells the fork's owner to run), and where
 another service keeps its numbers (`stats`: `{ url, owner }`; zotero-mcp's are holdings-mcp's `/api/zotero/stats`); where the
-subscribers and checks are read; the routing lines in the instructions (`guidance`); the tool budget; the tools a working session needs (`session_tools`, below); and the skills ref a release carries. The code names none of them. `OPS_SUITE` chooses the file.
+subscribers and checks are read; the routing lines in the instructions (`guidance`); the tool budget; the tools a working session needs and the rest (`session_tools` and `other_tools`, below); and the skills ref a release carries. The code names none of them. `OPS_SUITE` chooses the file.
 
 Keep the guidance short: the portal joins every server's instructions and cuts the whole off at a length.
 
-`session_tools` lists the tools a session for writing needs, in named groups, each by service. `core` is what
-the skills call, plus papers' reading tools and this server's `status`, `list_skills`, and `get_skill`.
-`reading` is lookups a writer may want that no skill calls yet: reading notes and PDF annotations, page images,
-the terminology's sets and hierarchy, and checks on a draft. What's left out changes shared data for reasons
-other than the piece (tagging, worklists, terminology proposals, quote edits), runs the suite (findings, status,
-the portal's toggles), deletes or rewrites in bulk, or publishes. The whole list is what an authoring portal
-should expose, with a second portal holding everything for admin sessions. A tool you keep switching the admin
-portal on for while writing belongs in `reading`. This server can't read the portal's toggles, so it checks the
-list instead: a tool the skills call that the list leaves out, or a tool the list names that its service no
-longer lists, is a finding.
+Every tool the suite lists is in one of two lists, each in named groups by service:
+
+- `session_tools`: what a session for writing needs. `core` is what the skills call, plus papers' reading
+  tools and this server's `status`, `list_skills`, and `get_skill`. `reading` is lookups a writer may want that
+  no skill calls yet: reading notes and PDF annotations, page images, the terminology's sets and hierarchy, and
+  checks on a draft.
+- `other_tools`: the rest, grouped by why a writing session goes without them. `browsing` only reads, but a
+  writer seldom needs it; `curation` changes shared data for reasons other than the piece; `intake` brings
+  papers in; `library-admin` rearranges or deletes Zotero records; `publishing` sends work out; `ops` runs the
+  suite.
+
+`session_tools` is what an authoring portal should expose, and an admin portal holds everything. A tool you
+keep switching the admin portal on for while writing belongs in `reading`. This server can't read the portal's
+toggles, so it checks the lists instead. These are findings:
+- a tool the skills call that `session_tools` leaves out;
+- a tool either list names that its service no longer lists;
+- a tool a service lists that neither list has, such as one a deploy added, until someone decides where it goes.
 
 ## Skills
 

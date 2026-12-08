@@ -18,8 +18,38 @@
       "papers-mcp": ["render_page"],
       "quote-mcp": ["list_sets"],
       "terminology-mcp": ["expand_set", "subsumes", "get_set", "search_wordnet"],
-      "zotero-mcp": ["zotero_get_notes", "zotero_get_annotations", "zotero_get_item_fulltext", "zotero_read_pdf_pages", "zotero_search_by_citation_key", "zotero_export_bibliography"],
+      "zotero-mcp": ["zotero_get_notes", "zotero_get_annotations", "zotero_synthesize_annotations", "zotero_get_item_fulltext", "zotero_get_pdf_outline", "zotero_read_pdf_pages", "zotero_search_by_citation_key", "zotero_export_bibliography"],
       "iasp-mcp": ["inspect_markdown", "compose_intent"]
+    }
+  },
+  "other_tools": {
+    "browsing": {
+      "corpus-mcp": ["list_tags", "get_tag_vocabulary"],
+      "terminology-mcp": ["get_term_collections", "list_schemes", "validate_term", "search_concept_clusters"],
+      "iasp-mcp": ["list_terms"],
+      "zotero-mcp": ["zotero_advanced_search", "zotero_get_item_children", "zotero_get_collections", "zotero_get_collection_items", "zotero_search_collections", "zotero_get_recent", "zotero_get_tags", "zotero_get_page_layout"]
+    },
+    "curation": {
+      "corpus-mcp": ["tagging_worklist", "propose_tags", "vocabulary_report", "add_provisional_term", "pin_page_labels"],
+      "papers-mcp": ["pin_page_labels"],
+      "quote-mcp": ["worklist", "update_quote", "delete_quote"],
+      "terminology-mcp": ["propose_term", "get_changes", "export_skos"]
+    },
+    "intake": {
+      "papers-mcp": ["intake_worklist", "upload_worklist", "calibre_worklist", "identify_paper", "file_paper", "file_uploads", "file_calibre_papers", "refresh"]
+    },
+    "library-admin": {
+      "zotero-mcp": ["zotero_manage_note", "zotero_manage_collection", "zotero_set_item_collections", "zotero_set_item_parent", "zotero_attach_file", "zotero_get_attachment_path", "zotero_create_annotation", "zotero_update_annotation", "zotero_delete_annotation", "zotero_delete_item", "zotero_batch_update", "zotero_list_libraries", "zotero_switch_library", "zotero_authorize_local_writes"]
+    },
+    "publishing": {
+      "iasp-mcp": ["publish_to_ghost", "rerender_ghost_post", "get_ghost_post", "ai_disclosure", "wrap_by_directory"]
+    },
+    "ops": {
+      "authoring-ops-mcp": ["findings"],
+      "papers-mcp": ["status"],
+      "iasp-mcp": ["status"],
+      "terminology-mcp": ["list_subscribers"],
+      "provenance-mcp": ["probe_mcp_client"]
     }
   },
   "guidance": [

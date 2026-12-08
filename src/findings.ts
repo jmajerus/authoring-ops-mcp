@@ -1,4 +1,4 @@
-import { type ServiceConfig, type SuiteConfig, sessionTools } from "./config.js";
+import { type ServiceConfig, type SuiteConfig, mergeToolGroups } from "./config.js";
 import type { ForkState } from "./github.js";
 import type { ChecksState, HealthState, StatsState, SubscribersState, ToolsState } from "./probes.js";
 import type { SkillSet } from "./skills.js";
@@ -147,7 +147,7 @@ export function findFindings(
   }
 
   if (skills) found.push(...skillFindings(config, services, skills));
-  if (config.session_tools) found.push(...sessionFindings(config, sessionTools(config), services, skills));
+  if (config.session_tools) found.push(...toolListFindings(config, services, skills));
 
   const total = toolsTotal(services, skills, !!config.self);
   if (config.tool_budget !== undefined && total > config.tool_budget) {
@@ -166,34 +166,53 @@ export function findFindings(
     .sort((a, b) => (a.severity === b.severity ? a.first_seen.localeCompare(b.first_seen) : a.severity === "fail" ? -1 : 1));
 }
 
-/** How many tools each group of session_tools names, for the status and the dashboard. */
-export const sessionToolCounts = (config: SuiteConfig): Record<string, number> =>
-  Object.fromEntries(Object.entries(config.session_tools ?? {}).map(([group, byService]) => [group, Object.values(byService).flat().length]));
+/** How many tools each group of a tool list names, for the status and the dashboard. */
+export const toolGroupCounts = (groups: Record<string, Record<string, string[]>>): Record<string, number> =>
+  Object.fromEntries(Object.entries(groups).map(([group, byService]) => [group, Object.values(byService).flat().length]));
 
 /**
- * Does the session's list still fit? A tool the skills call that it leaves out is a tool a skill can't reach in a
- * portal set up from it; a tool it names that its service no longer lists is a toggle with nothing behind it.
- * This server's own tools are its row when it has one, and what it serves otherwise.
+ * Do the tool lists still fit? A tool the skills call that session_tools leaves out is a tool a skill can't reach
+ * in a portal set up from it; a tool either list names that its service no longer lists is a toggle with nothing
+ * behind it; and, once other_tools is kept, a tool in neither list is one nobody has decided about yet. This
+ * server's own tools are its row when it has one, and what it serves otherwise. A listing that failed proves
+ * nothing and is passed over.
  */
-function sessionFindings(config: SuiteConfig, session: Record<string, string[]>, services: ServiceState[], skills?: SkillSet): Candidate[] {
-  const fix = `${config.self?.repo ?? `${config.suite}-ops-mcp`} (session_tools)`;
+function toolListFindings(config: SuiteConfig, services: ServiceState[], skills?: SkillSet): Candidate[] {
+  const repo = config.self?.repo ?? `${config.suite}-ops-mcp`;
   const self = `${config.suite}-ops-mcp`;
-  const found: Candidate[] = [];
-  for (const [name, tools] of Object.entries(session)) {
+  const session = mergeToolGroups(config.session_tools), other = mergeToolGroups(config.other_tools);
+  const listing = (name: string) => {
     const service = services.find((s) => s.name === name);
-    const listed = service ? (service.tools?.ok ? service.tools.names : undefined) : name === self ? ownToolNames(skills) : undefined;
-    if (!listed) continue;
-    for (const tool of tools.filter((t) => !listed.includes(t))) {
-      found.push({ id: `session-tools:gone:${name}:${tool}`, severity: "drift", fix, summary: `session_tools names ${name}'s ${tool}, which ${name} doesn't list.` });
+    return service ? (service.tools?.ok ? service.tools.names : undefined) : name === self ? ownToolNames(skills) : undefined;
+  };
+  const found: Candidate[] = [];
+  for (const [key, list] of [["session_tools", session], ["other_tools", other]] as const) {
+    for (const [name, tools] of Object.entries(list)) {
+      const listed = listing(name);
+      if (!listed) continue;
+      for (const tool of tools.filter((t) => !listed.includes(t))) {
+        found.push({ id: `${key.replace("_", "-")}:gone:${name}:${tool}`, severity: "drift", fix: `${repo} (${key})`, summary: `${key} names ${name}'s ${tool}, which ${name} doesn't list.` });
+      }
+    }
+  }
+  if (config.other_tools) {
+    const names = [...new Set([...services.map((s) => s.name), self])];
+    for (const name of names) {
+      for (const tool of (listing(name) ?? []).filter((t) => !session[name]?.includes(t) && !other[name]?.includes(t))) {
+        found.push({
+          id: `tools:unsorted:${name}:${tool}`, severity: "drift", fix: `${repo} (session_tools or other_tools)`,
+          summary: `${name} lists ${tool}, which neither session_tools nor other_tools has: decide whether a working session gets it.`,
+        });
+      }
     }
   }
   if (skills?.toolsUsed) {
-    const repo = skills.version.repo ?? "the skills repository";
+    const skillsRepo = skills.version.repo ?? "the skills repository";
     for (const [name, tools] of Object.entries(skills.toolsUsed)) {
       if (name !== self && !services.some((s) => s.name === name)) continue; // skills:service says so already
       for (const tool of tools.filter((t) => !session[name]?.includes(t))) {
         found.push({
-          id: `session-tools:skill:${name}:${tool}`, severity: "drift", fix: `${fix}; or ${repo}, if the skills shouldn't need it`,
+          id: `session-tools:skill:${name}:${tool}`, severity: "drift", fix: `${repo} (session_tools); or ${skillsRepo}, if the skills shouldn't need it`,
           summary: `The skills call ${name}'s ${tool}, which session_tools leaves out, so a working session can't reach it.`,
         });
       }

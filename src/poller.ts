@@ -1,5 +1,5 @@
 import type { ServiceConfig, SuiteConfig } from "./config.js";
-import { type Finding, type ServiceState, findFindings, ownToolNames, sessionToolCounts, toolsTotal } from "./findings.js";
+import { type Finding, type ServiceState, findFindings, ownToolNames, toolGroupCounts, toolsTotal } from "./findings.js";
 import {
   type ChecksState, type Deployed, type FetchJson, type ListTools, type StatsState, type SubscribersState, type ToolsState,
   fetchJson, listTools, probeChecks, probeHealth, probeStats, probeSubscribers, probeTools,
@@ -22,6 +22,8 @@ export interface Snapshot {
   tool_budget?: number;
   /** How many tools each group of the suite config's session_tools names, when it names any. */
   session_tools?: Record<string, number>;
+  /** How many tools each group of other_tools names, when it names any. */
+  other_tools?: Record<string, number>;
   skills?: { version: SkillsVersion; names: string[]; tools_checked: number; list: SkillRow[] };
   findings: Finding[];
 }
@@ -178,7 +180,8 @@ export class Poller {
       suite: config.suite, ...(config.portal ? { portal: config.portal } : {}), polled_at: at, services,
       ...(subscribers ? { subscribers } : {}), ...(checks ? { checks } : {}),
       tools_total: toolsTotal(services, this.skills, !!config.self), ...(config.tool_budget !== undefined ? { tool_budget: config.tool_budget } : {}),
-      ...(config.session_tools ? { session_tools: sessionToolCounts(config) } : {}),
+      ...(config.session_tools ? { session_tools: toolGroupCounts(config.session_tools) } : {}),
+      ...(config.other_tools ? { other_tools: toolGroupCounts(config.other_tools) } : {}),
       ...(this.skills ? { skills: {
         version: this.skills.version, names: this.skills.skills.map((s) => s.name),
         tools_checked: Object.values(this.skills.toolsUsed ?? {}).flat().length,

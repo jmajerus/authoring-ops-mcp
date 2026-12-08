@@ -372,7 +372,7 @@ describe("skills", () => {
     expect(() => withSession({ core: { "z-mcp": ["one"] } })).toThrow(/isn't a service/);
     expect(() => withSession({ core: { "a-mcp": [] } })).toThrow(/at least one/);
     expect(() => withSession({ core: { "a-mcp": ["one", "one"] } })).toThrow(/twice/);
-    expect(() => withSession({ core: { "a-mcp": ["one"] }, reading: { "a-mcp": ["one"] } })).toThrow(/a-mcp's one twice \(core and reading\)/);
+    expect(() => withSession({ core: { "a-mcp": ["one"] }, reading: { "a-mcp": ["one"] } })).toThrow(/a-mcp's one is listed twice \(session_tools.core and session_tools.reading\)/);
     expect(() => withSession({ "a-mcp": ["one"] })).toThrow(/group/);
 
     // Everything fits: the skills' one, in either group; a listed tool; this server's own (no self row: what it serves).
@@ -391,6 +391,32 @@ describe("skills", () => {
       ["session-tools:gone:test-ops-mcp:fetch", "test-ops-mcp (session_tools)"],
       ["session-tools:skill:a-mcp:one", "test-ops-mcp (session_tools); or me/skills, if the skills shouldn't need it"],
     ]);
+  });
+
+  it("sorts every tool into the session's list or the other one, and reports one in neither", async () => {
+    const withLists = (session: unknown, other: unknown) => parseConfig({ ...JSON.parse(JSON.stringify(config)), session_tools: session, other_tools: other });
+    expect(() => withLists(undefined, { ops: { "a-mcp": ["two"] } })).toThrow(/needs a session_tools/);
+    expect(() => withLists({ core: { "a-mcp": ["one"] } }, { ops: { "a-mcp": ["one"] } })).toThrow(/a-mcp's one is listed twice \(session_tools.core and other_tools.ops\)/);
+
+    // a-mcp lists one and two, b-mcp three; this server (no self row) serves status and findings.
+    const sorted = world(undefined, undefined, withLists({ core: { "a-mcp": ["one"], "test-ops-mcp": ["status"] } }, { ops: { "a-mcp": ["two"], "test-ops-mcp": ["findings"] }, admin: { "b-mcp": ["three"] } }));
+    const s = await sorted.poller.poll();
+    expect(s.findings).toEqual([]);
+    expect(statusOf(s)).toMatchObject({ session_tools: { core: 2 }, other_tools: { ops: 2, admin: 1 } });
+    expect(dashboardPage(s, "test", { now: Date.parse("2026-11-16T12:00:00Z") })).toContain("2 of them for a working session, 3 left to admin sessions (2 ops, 1 admin)");
+
+    // b-mcp adds four, and drops three; a failed listing says nothing.
+    sorted.w.tools["http://b/mcp"] = ["four"];
+    expect((await sorted.poller.poll(true)).findings.map((f) => [f.id, f.fix]).sort()).toEqual([
+      ["other-tools:gone:b-mcp:three", "test-ops-mcp (other_tools)"],
+      ["tools:unsorted:b-mcp:four", "test-ops-mcp (session_tools or other_tools)"],
+    ]);
+    sorted.w.tools["http://b/mcp"] = new Error("HTTP 500");
+    expect(ids(await sorted.poller.poll(true))).toEqual(["down:b-mcp"]);
+
+    // Without other_tools, a tool in no list is nobody's business.
+    const loose = world(undefined, undefined, withLists({ core: { "a-mcp": ["one"] } }, undefined));
+    expect((await loose.poller.poll()).findings).toEqual([]);
   });
 
   it("puts the suite's guidance in the instructions, and mentions skills only when there are some", () => {

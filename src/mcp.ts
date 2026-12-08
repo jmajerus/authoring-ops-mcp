@@ -60,6 +60,7 @@ export function statusOf(s: Snapshot) {
     tools_total: s.tools_total,
     ...(s.tool_budget !== undefined ? { tool_budget: s.tool_budget } : {}),
     ...(s.session_tools !== undefined ? { session_tools: s.session_tools } : {}),
+    ...(s.other_tools !== undefined ? { other_tools: s.other_tools } : {}),
     findings: { fail: s.findings.filter((f) => f.severity === "fail").length, drift: s.findings.filter((f) => f.severity === "drift").length },
   };
 }
@@ -77,7 +78,7 @@ export function createServer(poller: Poller): McpServer {
 
   server.registerTool("findings", {
     title: "Open findings",
-    description: "What needs attention across the suite, worst and oldest first: services that are down, deployed from a branch, or deployed with uncommitted changes; subscribers behind or blocked on the terminology; tools the skills call that a service no longer lists, or that the working session's tool list leaves out; and one line for each cross-service check that isn't passing (the detail is at its link). Each has a severity (fail: wrong now; drift: healing or waiting for a person), who owns the fix, and when it was first seen.",
+    description: "What needs attention across the suite, worst and oldest first: services that are down, deployed from a branch, or deployed with uncommitted changes; subscribers behind or blocked on the terminology; tools the skills call that a service no longer lists, or that the working session's tool list leaves out; and tools no list has sorted yet; and one line for each cross-service check that isn't passing (the detail is at its link). Each has a severity (fail: wrong now; drift: healing or waiting for a person), who owns the fix, and when it was first seen.",
     inputSchema: {},
     annotations: readOnly,
   }, async () => {
