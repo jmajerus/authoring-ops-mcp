@@ -160,15 +160,15 @@ The two skill tools are registered only when the release carries skills.
   dismissals, so an item dismissed there still shows here (see "Open questions").
 - **JSON config, not YAML.** No parser to add, and the file is small.
 - **No SQLite.** "Down since" and "open for" need only a few timestamps, kept in one JSON file. This also
-  means no native module to compile on the host. Uptime over time and response times are Uptime Kuma's.
-- **Uptime Kuma for response times and alerts, not a recorder of our own** (2026-12-08). It already keeps
-  each check's response time with history and graphs, sends alerts (email, ntfy, and the rest), and survives
-  restarts; a 24-hour in-memory recorder with sparklines here would have done less. This server keeps what Kuma
-  can't see: tool listings over MCP, deploys and forks, skills and portals out of step, subscriber lag, the
-  cross-service checks, and who owns each fix. Both see a service up or down, and may disagree for a
-  minute: Kuma's view drives alerts, this server's drives findings. The pages link Kuma on the LAN (`uptime` in
-  the suite config). Later, if wanted: a status page's heartbeat feed (read-only, no login) for small
-  response-time graphs on the Overview.
+  means no native module to compile on the host. Uptime over time and response times are Gatus's.
+- **Gatus for response times and alerts, not a recorder of our own** (2026-12-08). It keeps each check's
+  response times with history and charts, sends alerts (email, ntfy, and the rest), and is configured by a file,
+  which this repository writes from the suite config (`npm run uptime`): nothing set up by hand, and a service
+  added to the config is checked once the file is copied over. Uptime Kuma, tried first, is set up by clicking,
+  and automating it means its internal websocket protocol. This server keeps what Gatus can't see: tool listings
+  over MCP, deploys and forks, skills and portals out of step, subscriber lag, the cross-service checks, and who
+  owns each fix. Both see a service up or down, and may disagree for a minute: Gatus's view drives alerts, this
+  server's drives findings. The LAN pages show Gatus's response-time badges and charts (its own SVGs).
 - **Tool names are bare (`status`, `findings`).** The portal adds the server's prefix, as it does for
   `holdings_status`. With the prefix `suite` they read as the first draft wanted: `suite_status`.
 - **`dependencies`, not `checks`, in the health contract.** holdings-mcp's `/health` already uses `checks`
@@ -220,7 +220,7 @@ The two skill tools are registered only when the release carries skills.
   it reads it through a read-only API token, and the user acts on it.
 - Changing portal settings from the server. `npm run portals -- plan|apply`, run by hand with its own token that can write, applies the suite config's lists; the server only reads.
 - Replacing each service's own admin UI.
-- Recording response times or sending alerts: Uptime Kuma does both.
+- Recording response times or sending alerts: Gatus does both.
 
 ## Order of work
 
@@ -237,10 +237,10 @@ The two skill tools are registered only when the release carries skills.
    through the portal from Claude Code.
 6. **Health contract fixes**, server by server, as each is next touched: terminology-mcp's `version`,
    `dirty` in corpus-mcp and terminology-mcp, then the optional fields.
-7. **Uptime Kuma.** Linked from the LAN pages (built 2026-12-08). Kuma, at `uptimekuma.localdomain:3001`, is
-   installed but not yet set up: choose its database, add an HTTP monitor for each service's `/health` (this
-   server's too) with a check that the body has `"ok": true`, add the alert channels, then put each monitor's
-   id in the suite config's `uptime.monitors`.
+7. **Gatus.** At `gatus.localdomain:8080`, in its own container. Built 2026-12-08: `npm run uptime` writes its
+   checks, and the LAN pages show the response times. `npm run uptime:install` puts the file on the Gatus host
+   through the `authoring` login. Left: that login on the Gatus container, and the alert providers in the host's
+   own file.
 
 ## Open questions
 
@@ -267,7 +267,7 @@ The two skill tools are registered only when the release carries skills.
   `default_disabled` and `updated_tools`), and its API reads and writes them. Both are read with a
   read-only token, and `npm run portals -- plan|apply` sets them by hand (both built 2026-12-08). `authoring-ext` was
   created on 2026-12-08, with no tools yet.
-- **Alerts**: answered (2026-12-08): Uptime Kuma sends them, and its monitor on this server's `/health`
-  is what watches this server, which nothing did before.
+- **Alerts**: answered (2026-12-08): Gatus sends them, and its check on this server's `/health` is what
+  watches this server, which nothing did before.
 - **Concept Clusters**: it appears as a subscriber, and a finding about it names `concept-clusters` as the
   owner. Enough, or does it want a row?

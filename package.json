@@ -11,7 +11,9 @@
     "build": "tsc -p tsconfig.build.json",
     "deploy": "node --env-file-if-exists=.env tools/deploy.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "uptime": "tsx --env-file-if-exists=.env src/cli.ts uptime",
+    "uptime:install": "node --env-file-if-exists=.env tools/uptime.mjs"
   },
   "type": "module",
   "private": true,

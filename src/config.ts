@@ -64,16 +64,24 @@ export interface SuiteConfig {
    *  every server's instructions and cuts the result off at a length. */
   guidance: string[];
   /** This server's own row in the services list: its repository, public page, and admin page. Unset: no row. */
-  self?: { repo?: string; public?: string; admin?: string; portal_server?: string };
-  /** Uptime Kuma, which keeps each service's response times and sends alerts: its address, and each service's
-   *  monitor id (from the monitor's address, /dashboard/<id>). Linked from the pages on the LAN; never read. */
-  uptime?: { url: string; monitors: Record<string, number> };
+  self?: { repo?: string; public?: string; admin?: string; portal_server?: string; health?: string };
+  /** Gatus, which checks each service's /health, keeps response times, and sends alerts: its address, and the
+   *  group the suite's checks are in. `npm run uptime` writes Gatus's checks from this config; the LAN pages link
+   *  them and show their response times. The server never reads it. */
+  uptime?: { url: string; group: string; alerts?: string[] };
 }
 
-/** A service's Uptime Kuma monitor page, when the config names one. */
-export function uptimeLink(config: SuiteConfig, service: string): string | undefined {
-  const id = config.uptime?.monitors[service];
-  return config.uptime && id !== undefined ? `${config.uptime.url}/dashboard/${id}` : undefined;
+/** Gatus's key for a service's check: the group and the name, lowercased, each with " /_,.#+&" made "-". */
+export const gatusKey = (group: string, name: string) => {
+  const clean = (x: string) => x.toLowerCase().replace(/[ /_,.#+&]/g, "-");
+  return `${clean(group)}_${clean(name)}`;
+};
+
+/** A service's check in Gatus: its page, and the address of its response-time images (`${api}/24h/badge.svg`). */
+export function uptimeLink(config: SuiteConfig, service: string): { page: string; api: string } | undefined {
+  if (!config.uptime) return undefined;
+  const key = encodeURIComponent(gatusKey(config.uptime.group, service));
+  return { page: `${config.uptime.url}/endpoints/${key}`, api: `${config.uptime.url}/api/v1/endpoints/${key}/response-times` };
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -165,25 +173,21 @@ export function parseConfig(raw: unknown): SuiteConfig {
       ...(raw.self.public !== undefined ? { public: httpUrl(raw.self.public, "self.public", true) } : {}),
       ...(raw.self.admin !== undefined ? { admin: httpUrl(raw.self.admin, "self.admin", true) } : {}),
       ...(raw.self.portal_server !== undefined ? { portal_server: text(raw.self.portal_server, "self.portal_server") } : {}),
+      ...(raw.self.health !== undefined ? { health: httpUrl(raw.self.health, "self.health", true) } : {}),
     } } : {}),
     guidance: Array.isArray(raw.guidance) ? raw.guidance.map((line, i) => text(line, `guidance[${i}]`)) : [],
-    ...(raw.uptime !== undefined ? { uptime: parseUptime(raw.uptime, [...services.map((x) => x.name), `${suite}-ops-mcp`]) } : {}),
+    ...(raw.uptime !== undefined ? { uptime: parseUptime(raw.uptime, suite) } : {}),
   };
 }
 
-function parseUptime(raw: unknown, known: string[]): { url: string; monitors: Record<string, number> } {
-  if (!isObject(raw)) throw new Error("uptime must be { url, monitors }.");
-  const url = httpUrl(raw.url, "uptime.url", true).replace(/\/+$/, "");
-  const monitors: Record<string, number> = {};
-  if (raw.monitors !== undefined) {
-    if (!isObject(raw.monitors)) throw new Error("uptime.monitors must map a service's name to its monitor id.");
-    for (const [name, id] of Object.entries(raw.monitors)) {
-      if (!known.includes(name)) throw new Error(`uptime.monitors.${name} isn't a service of the suite.`);
-      if (!Number.isInteger(id) || (id as number) < 1) throw new Error(`uptime.monitors.${name} must be a monitor id, a whole number (from /dashboard/<id>).`);
-      monitors[name] = id as number;
-    }
-  }
-  return { url, monitors };
+function parseUptime(raw: unknown, suite: string): { url: string; group: string; alerts?: string[] } {
+  if (!isObject(raw)) throw new Error("uptime must be { url, group }.");
+  if (raw.monitors !== undefined) throw new Error("uptime.monitors is gone: Gatus finds each check by its group and name. Give uptime.group.");
+  if (raw.alerts !== undefined && !Array.isArray(raw.alerts)) throw new Error("uptime.alerts must list Gatus alert provider types, such as [\"ntfy\"].");
+  return {
+    url: httpUrl(raw.url, "uptime.url", true).replace(/\/+$/, ""), group: raw.group === undefined ? suite : text(raw.group, "uptime.group"),
+    ...(Array.isArray(raw.alerts) && raw.alerts.length ? { alerts: raw.alerts.map((a, i) => text(a, `uptime.alerts[${i}]`)) } : {}),
+  };
 }
 
 /** Groups of tools as one list by service, whatever group each tool is in. */

@@ -60,11 +60,19 @@ subscribers and checks are read; the routing lines in the instructions (`guidanc
 
 Keep the guidance short: the portal joins every server's instructions and cuts the whole off at a length.
 
-Response times and alerts are Uptime Kuma's, not this server's: `uptime` gives its address and each service's
-monitor id (`{ "url": "http://uptimekuma.localdomain:3001", "monitors": { "corpus-mcp": 3 } }`, the id from the
-monitor's `/dashboard/<id>` address). This server never reads it; on the LAN its pages link it: the Overview to
-Kuma, the admin page's services table to each monitor (`uptime`, beside `admin`), and each service's page to
-its own. Off the LAN, Kuma's address shows nowhere. A service without a monitor id just has no link.
+Response times and alerts are Gatus's, not this server's: `uptime` gives its address and the group the suite's
+checks are in (`{ "url": "http://gatus.localdomain:8080", "group": "authoring", "alerts": ["ntfy"] }`).
+`npm run uptime` writes Gatus's checks from this file: one per service, its `/health` returning 200 and
+`"ok": true` every minute (a service with no `/health`, zotero-mcp, only has to answer at its MCP address, with no
+session opened), and this server's by `self.health`. `npm run uptime:install` puts it on the Gatus host
+(`GATUS_DEPLOY_HOST`, default `authoring@gatus.localdomain`, the same `authoring` login and password as the
+deploys) as `authoring-suite.yaml` in Gatus's config folder, beside the host's own files, which hold the alert
+providers (`alerts` names their types; how each alerts is its `default-alert` there). Gatus reloads it by itself;
+the command waits until Gatus reports every check and prints each one's first result. Gatus has to read a folder
+for that (`GATUS_CONFIG_PATH`); if it reads one file, `--use-folder` moves that file into a folder of its own and
+points the service there, once. This server never reads Gatus; on the LAN its pages show each service's
+24-hour response time (a badge in the services table, opening its history; a chart on the service's page). Off the
+LAN, Gatus's address shows nowhere.
 
 Every tool the suite lists belongs to exactly one portal (`portals`), each in named groups by service. The
 portals share no tools: a client adds a portal to get its tools, and never gets one twice.

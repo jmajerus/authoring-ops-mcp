@@ -8,6 +8,7 @@ import { serveHttp, serveStdio } from "./server.js";
 import { type PortalPlan, applyPortals, planPortals } from "./portal-apply.js";
 import { type CloudflareGet, cloudflareGet, cloudflarePut } from "./portals.js";
 import { loadSkills } from "./skills.js";
+import { gatusConfig } from "./uptime.js";
 import { Store } from "./store.js";
 
 /**
@@ -18,6 +19,8 @@ import { Store } from "./store.js";
  *   ops stdio      MCP over stdio, for local clients and tests.
  *   ops portals    Reads each portal from Cloudflare and prints what it exposes against its list in the suite
  *                  config. Reads only. --raw prints Cloudflare's answers as they came.
+ *   ops uptime [file]   Gatus's checks for the suite, from the suite config: printed, or written to file.
+ *                       npm run uptime:install (tools/uptime.mjs) puts them on the Gatus host.
  *   ops portals plan    What apply would change in each portal, tool by tool. Reads only.
  *   ops portals apply   Sets each portal to its list, with CLOUDFLARE_PORTALS_WRITE_TOKEN (Zero Trust Edit), then
  *                       checks it again. The write token stays on the machine it's run from: never deployed.
@@ -120,6 +123,13 @@ const commands: Record<string, () => unknown> = {
     console.log(JSON.stringify({ ...statusOf(snapshot), findings: snapshot.findings }, null, 2));
   },
   stdio: () => serveStdio(new Poller(loadConfig(), new Store(), { skills: skills() })),
+  uptime: () => {
+    const out = gatusConfig(loadConfig(), path.basename(process.env.OPS_SUITE ?? "suites/authoring.json"));
+    const file = process.argv[3];
+    if (!file) return process.stdout.write(out);
+    fs.writeFileSync(file, out);
+    console.error(`Wrote ${file}. npm run uptime:install puts the checks on the Gatus host.`);
+  },
   portals: () => process.argv[3] === "plan" || process.argv[3] === "apply" ? portalsPlan(process.argv[3] === "apply") : portals(process.argv.includes("--raw")),
 };
 

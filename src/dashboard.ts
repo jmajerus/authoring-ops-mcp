@@ -82,6 +82,8 @@ export function ownerOf(f: Finding, services: ServiceState[]): string | undefine
 const attention = (n: number) => pill("stale", `${n} need${n === 1 ? "s" : ""} attention`);
 
 function servicesTable(s: Snapshot, now: number, admin: boolean, lan: boolean): string {
+  // Gatus is on the LAN: its response-time badges only where the reader is too.
+  const gatus = (admin || lan) && s.services.some((v) => v.uptime);
   const owned = new Map<string, Finding[]>();
   for (const f of s.findings) {
     const owner = ownerOf(f, s.services);
@@ -115,9 +117,9 @@ function servicesTable(s: Snapshot, now: number, admin: boolean, lan: boolean): 
     }
     return `<tr><td>${name}</td><td>${pill(v.up ? "up" : "down", v.up ? "up" : "down")} <span class="s">${time(v.since, now)}</span></td>
 <td>${esc(v.health?.version ?? v.tools?.version)}</td><td><code>${commit}</code></td><td>${time(d?.at, now)}</td>
-<td class="n">${v.tools ? v.tools.names.length : ""}</td><td>${needs}</td><td class="w">${notes}</td>${admin ? `<td>${[v.admin ? link(v.admin, "admin") : "", v.uptime ? link(v.uptime, "uptime") : ""].filter(Boolean).join(" · ")}</td>` : ""}</tr>`;
+<td class="n">${v.tools ? v.tools.names.length : ""}</td><td>${needs}</td><td class="w">${notes}</td>${gatus ? `<td>${v.uptime ? `<a href="${esc(v.uptime.page)}"><img src="${esc(`${v.uptime.api}/24h/badge.svg`)}" alt="response time, 24 hours" height="20"></a>` : ""}</td>` : ""}${admin ? `<td>${v.admin ? link(v.admin, "admin") : ""}</td>` : ""}</tr>`;
   }).join("\n");
-  return `<div class="wrap"><table><thead><tr><th>Service</th><th>State, for</th><th>Version</th><th>Commit</th><th>Deployed</th><th class="n"><a href="/tools">Tools</a></th><th>Needs attention</th><th></th>${admin ? "<th></th>" : ""}</tr></thead>
+  return `<div class="wrap"><table><thead><tr><th>Service</th><th>State, for</th><th>Version</th><th>Commit</th><th>Deployed</th><th class="n"><a href="/tools">Tools</a></th><th>Needs attention</th><th></th>${gatus ? `<th title="average response time over 24 hours, from Gatus">24h</th>` : ""}${admin ? "<th></th>" : ""}</tr></thead>
 <tbody>${rows}</tbody></table></div>${elsewhere(s)}`;
 }
 
@@ -282,7 +284,8 @@ export function servicePage(s: Snapshot, name: string, toolsUsed: string[] = [],
   return `${top(`${name} · ${s.suite} suite`, undefined, s, lan)}
 <h1>${esc(name)} ${pill(v.up ? "up" : "down", v.up ? "up" : "down")} <span class="s">for ${time(v.since, now)}</span></h1>
 <p class="s">${about ? `${about}. ` : ""}${polled(s.polled_at, now)} Reloads every minute.</p>
-${lan && v.uptime ? `<p class="s">Response times and alerts: ${link(v.uptime, "its Uptime Kuma monitor")}.</p>` : ""}
+${lan && v.uptime ? `<h2>Response time <span class="s">24 hours, from ${link(v.uptime.page, "Gatus")}</span></h2>
+<p><a href="${esc(v.uptime.page)}"><img src="${esc(`${v.uptime.api}/24h/chart.svg`)}" alt="${esc(name)}'s response time over 24 hours" style="max-width:100%"></a></p>` : ""}
 ${v.stats ? statsSection(v.stats, v.stats.owner?.split("/").pop(), now) : ""}
 ${v.fork ? forkSection(v.fork, version, now) : ""}
 <h2>Tools <span class="s">${listed.length}${v.tools && !v.tools.ok ? ", from the last listing that answered" : ""}</span></h2>
@@ -464,7 +467,7 @@ ${skillsSection(s)}`
 ${admin ? adminSection(s, options.worklist) : ""}
 <h2>Services</h2>
 ${servicesTable(s, now, admin, lan)}
-${s.uptime && (lan || admin) ? `<p class="s">Response times and alerts: ${link(s.uptime, "Uptime Kuma")}${s.services.some((v) => v.uptime) ? `, each service's from its <em>uptime</em> link${admin ? "" : " on the admin page"}` : ""}.</p>` : ""}
+${s.uptime && (lan || admin) ? `<p class="s">Response times and alerts: ${link(s.uptime, "Gatus")}, which checks each service's <code>/health</code> every minute; a service's 24h badge opens its history.</p>` : ""}
 ${rest}
 <p class="s" style="margin-top:32px">${esc(s.suite)}-ops-mcp ${VERSION}${admin ? ` · <a href="/api/status">/api/status</a> · <a href="/health">/health</a>` : ""}</p>
 </body></html>`;

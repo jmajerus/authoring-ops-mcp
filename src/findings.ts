@@ -14,8 +14,8 @@ export interface ServiceState {
   name: string;
   repo?: string;
   admin?: string;
-  /** Its Uptime Kuma monitor page: response times and alerts. LAN only. */
-  uptime?: string;
+  /** Its check in Gatus: the page, and where its response-time images are. LAN only. */
+  uptime?: { page: string; api: string };
   public?: string;
   upstream?: string;
   fork?: ForkState;

@@ -1,7 +1,7 @@
 {
   "suite": "authoring",
   "portal": "https://authoring.majerus.us/mcp",
-  "self": { "repo": "jmajerus/authoring-ops-mcp", "admin": "http://authoring-ops-mcp.localdomain:8000/admin", "portal_server": "suite" },
+  "self": { "repo": "jmajerus/authoring-ops-mcp", "admin": "http://authoring-ops-mcp.localdomain:8000/admin", "health": "http://authoring-ops-mcp.localdomain:8000/health", "portal_server": "suite" },
   "portals": {
     "authoring": {
       "hostname": "authoring.majerus.us",
@@ -93,5 +93,5 @@
     "repo": "jmajerus/authoring-skills",
     "ref": "v0.2.2"
   },
-  "uptime": { "url": "http://uptimekuma.localdomain:3001", "monitors": {} }
+  "uptime": { "url": "http://gatus.localdomain:8080", "group": "authoring" }
 }

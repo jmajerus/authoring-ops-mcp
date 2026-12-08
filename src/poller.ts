@@ -26,7 +26,7 @@ export interface Snapshot {
   portals?: PortalRow[];
   /** When the portals were last read from Cloudflare, and whether that worked. Absent without a token. */
   portals_read?: { ok: boolean; checked_at: string };
-  /** Uptime Kuma's address, for the LAN pages' link to response times and alerts. */
+  /** Gatus's address, for the LAN pages' link to response times and alerts. */
   uptime?: string;
   skills?: { version: SkillsVersion; names: string[]; tools_checked: number; list: SkillRow[] };
   findings: Finding[];

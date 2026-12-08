@@ -6,11 +6,12 @@ import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { describe, expect, it } from "vitest";
-import { parseConfig } from "../src/config.js";
+import { gatusKey, parseConfig } from "../src/config.js";
 import { ago, dashboardPage, servicePage, skillsPage, subscribersPage, toolsPage } from "../src/dashboard.js";
 import { VERSION } from "../src/version.js";
 import { instructions, ownDescriptions, statusOf } from "../src/mcp.js";
 import { mentionedTools } from "../src/findings.js";
+import { gatusConfig } from "../src/uptime.js";
 import { Poller } from "../src/poller.js";
 import { type ReadInstalled, parseInstalled } from "../src/installed.js";
 import { readHealth } from "../src/probes.js";
@@ -570,21 +571,58 @@ describe("skills", () => {
     expect((await planPortals(suite.portals!, services, get)).map((p) => [p.changed, p.changes.length])).toEqual([[false, 0], [false, 1]]);
   });
 
-  it("links Uptime Kuma from the LAN pages: each service with a monitor, and the response times overall", async () => {
-    const withUptime = (uptime: unknown) => parseConfig({ ...JSON.parse(JSON.stringify(config)), uptime });
-    expect(() => withUptime({ url: "http://kuma:3001", monitors: { "z-mcp": 1 } })).toThrow(/isn't a service/);
-    expect(() => withUptime({ url: "http://kuma:3001", monitors: { "a-mcp": "1" } })).toThrow(/a monitor id/);
-    expect(() => withUptime({ monitors: {} })).toThrow(/uptime.url/);
-    const suite = withUptime({ url: "http://kuma:3001/", monitors: { "a-mcp": 4 } });
+  it("writes Gatus's checks from the suite config, and shows their response times on the LAN pages", async () => {
+    const withUptime = (uptime: unknown, self?: unknown) => parseConfig({ ...JSON.parse(JSON.stringify(config)), uptime, ...(self ? { self } : {}) });
+    expect(() => withUptime({ url: "http://kuma:3001", monitors: {} })).toThrow(/monitors is gone/);
+    expect(() => withUptime({ group: "x" })).toThrow(/uptime.url/);
+    expect(() => withUptime({ url: "http://g:8080", alerts: "ntfy" })).toThrow(/alert provider types/);
+    expect(gatusKey("My Suite", "a.b_c")).toBe("my-suite_a-b-c");
+    const suite = withUptime({ url: "http://g:8080/", alerts: ["ntfy"] }, { health: "http://ops/health" });
+    expect(suite.uptime).toEqual({ url: "http://g:8080", group: "test", alerts: ["ntfy"] });
+
+    // a-mcp has a /health; b-mcp, with none, is checked only for answering; this server by self.health.
+    expect(gatusConfig(suite, "test.json")).toBe(`# Written by authoring-ops-mcp's \`npm run uptime\` from test.json. Don't edit it here: change that and run it again.
+endpoints:
+  - name: "a-mcp"
+    group: "test"
+    url: "http://a/health"
+    interval: 60s
+    conditions:
+      - "[STATUS] == 200"
+      - "[BODY].ok == true"
+    alerts:
+      - type: "ntfy"
+  - name: "b-mcp"
+    group: "test"
+    url: "http://b/mcp"
+    interval: 60s
+    conditions:
+      - "[CONNECTED] == true"
+      - "[STATUS] < 500"
+    alerts:
+      - type: "ntfy"
+  - name: "test-ops-mcp"
+    group: "test"
+    url: "http://ops/health"
+    interval: 60s
+    conditions:
+      - "[STATUS] == 200"
+      - "[BODY].ok == true"
+    alerts:
+      - type: "ntfy"
+`);
+    expect(() => gatusConfig(config)).toThrow(/no uptime section/);
+
     const s = await world(undefined, undefined, suite).poller.poll();
-    expect(s.services.map((v) => [v.name, v.uptime])).toEqual([["a-mcp", "http://kuma:3001/dashboard/4"], ["b-mcp", undefined]]);
+    expect(s.services[0].uptime).toEqual({ page: "http://g:8080/endpoints/test_a-mcp", api: "http://g:8080/api/v1/endpoints/test_a-mcp/response-times" });
     const now = Date.parse("2026-11-16T12:00:00Z");
-    expect(dashboardPage(s, "test", { admin: true, now })).toContain(`<a href="http://kuma:3001/dashboard/4">uptime</a>`);
-    expect(dashboardPage(s, "test", { lan: true, now })).toContain(`Response times and alerts: <a href="http://kuma:3001">Uptime Kuma</a>, each service's from its <em>uptime</em> link on the admin page.`);
-    expect(servicePage(s, "a-mcp", [], now, true)).toContain(`<a href="http://kuma:3001/dashboard/4">its Uptime Kuma monitor</a>`);
-    // Off the LAN, Kuma's LAN address shows nowhere.
-    for (const page of [dashboardPage(s, "test", { now }), servicePage(s, "a-mcp", [], now)!]) expect(page).not.toContain("kuma:3001");
-    expect(JSON.stringify(statusOf(s))).not.toContain("kuma");
+    const badge = `<a href="http://g:8080/endpoints/test_a-mcp"><img src="http://g:8080/api/v1/endpoints/test_a-mcp/response-times/24h/badge.svg" alt="response time, 24 hours" height="20"></a>`;
+    for (const options of [{ admin: true, now }, { lan: true, now }]) expect(dashboardPage(s, "test", options)).toContain(badge);
+    expect(dashboardPage(s, "test", { lan: true, now })).toContain(`Response times and alerts: <a href="http://g:8080">Gatus</a>`);
+    expect(servicePage(s, "a-mcp", [], now, true)).toContain(`<img src="http://g:8080/api/v1/endpoints/test_a-mcp/response-times/24h/chart.svg"`);
+    // Off the LAN, Gatus's LAN address shows nowhere.
+    for (const page of [dashboardPage(s, "test", { now }), servicePage(s, "a-mcp", [], now)!]) expect(page).not.toContain("g:8080");
+    expect(JSON.stringify(statusOf(s))).not.toContain("g:8080");
   });
 
   it("puts the suite's guidance in the instructions, and mentions skills only when there are some", () => {
