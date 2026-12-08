@@ -49,6 +49,7 @@ h1{margin:0 0 4px;font-size:1.5rem}h2{margin:32px 0 8px;font-size:1.1rem}
 table{border-collapse:collapse;width:100%}th{text-align:left;font-weight:600;font-size:.82rem;color:var(--mut)}
 th,td{vertical-align:top;padding:8px 14px 8px 0;border-bottom:1px solid var(--border);white-space:nowrap}td.w{white-space:normal}
 td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
+table.fixed{table-layout:fixed}table.fixed td{overflow:hidden;text-overflow:ellipsis}tbody.nest td{border-bottom:none;padding-top:3px;padding-bottom:3px}tbody.nest tr.end td,tbody.nest td[rowspan]{border-bottom:1px solid var(--border);padding-bottom:8px}tbody.nest tr.start td{padding-top:8px}
 code{font:.86rem ui-monospace,monospace}
 .pill{display:inline-block;border:1px solid var(--border);background:var(--surface);border-radius:999px;padding:2px 10px;font-size:.84rem}
 .pill .dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;background:var(--danger)}
@@ -359,37 +360,49 @@ export function toolsPage(s: Snapshot | undefined, suite: string, portals: Porta
 <div class="wrap"><table><thead><tr><th>Portal</th><th>Hostname</th><th class="n">Tools</th><th>In Cloudflare</th></tr></thead><tbody>${portalRows}</tbody></table></div>
 <p class="s">The portals share no tools: a client adds one to another, and gets each tool once.${s.portals_read ? ` Read from Cloudflare ${time(s.portals_read.checked_at, now)} ago, hourly.` : " Set CLOUDFLARE_ACCOUNT_ID and a read-only CLOUDFLARE_PORTALS_TOKEN to compare them with what Cloudflare exposes."}</p>`;
 
-  // Groups down, services across: where each group's tools come from.
+  // Groups down, services across, each portal's name once beside its groups: where each group's tools come from.
   const names = s.services.map((v) => v.name).filter((n) => groups.some(({ by }) => by[n]) || rest.some((r) => r.name === n));
-  const matrixRow = (label: string, list: string, cells: (n: string) => number, href?: string) => {
-    const all = names.reduce((n, name) => n + cells(name), 0);
-    return `<tr><td>${href ? `<a href="${href}">${esc(label)}</a>` : esc(label)}</td><td class="s">${esc(list)}</td>${names.map((n) => `<td class="n">${cells(n) || ""}</td>`).join("")}<td class="n"><strong>${all}</strong></td></tr>`;
-  };
-  const matrix = [
-    ...groups.map(({ group, list, by }) => matrixRow(group, list, (n) => by[n]?.length ?? 0, `#${encodeURIComponent(group)}`)),
-    ...(rest.length ? [matrixRow("not sorted", "no portal yet", (n) => rest.filter((r) => r.name === n).length, "#rest")] : []),
-  ];
+  const cellsOf = (cells: (n: string) => number) => `${names.map((n) => `<td class="n">${cells(n) || ""}</td>`).join("")}<td class="n"><strong>${names.reduce((k, n) => k + cells(n), 0)}</strong></td>`;
+  const matrix = portals.map((p) => {
+    const entries = Object.entries(p.groups);
+    return `<tbody class="nest">${entries.map(([group, by], i) => `<tr class="${[i === 0 ? "start" : "", i === entries.length - 1 ? "end" : ""].join(" ").trim()}">${i === 0
+      ? `<td rowspan="${entries.length}">${esc(p.name)} <span class="s">${total(`${p.name} portal`)}</span></td>` : ""}<td><a href="#${encodeURIComponent(group)}">${esc(group)}</a></td>${cellsOf((n) => by[n]?.length ?? 0)}</tr>`).join("\n")}</tbody>`;
+  });
+  if (rest.length) matrix.push(`<tbody><tr><td class="s">no portal yet</td><td><a href="#rest">not sorted</a></td>${cellsOf((n) => rest.filter((r) => r.name === n).length)}</tr></tbody>`);
   const listedBy = (n: string) => s.services.find((v) => v.name === n)?.tools?.names.length ?? 0;
-  matrix.push(`<tr><td><strong>all</strong></td><td></td>${names.map((n) => `<td class="n"><strong>${listedBy(n)}</strong></td>`).join("")}<td class="n"><strong>${s.tools_total}</strong></td></tr>`);
+  matrix.push(`<tbody><tr><td><strong>all</strong></td><td></td>${names.map((n) => `<td class="n"><strong>${listedBy(n)}</strong></td>`).join("")}<td class="n"><strong>${s.tools_total}</strong></td></tr></tbody>`);
 
-  const section = (id: string, title: string, note: string, rows: { name: string; tool: string }[]) => {
-    const body = rows.map(({ name, tool }) => {
+  // A group's tools, each service's name once beside its tools.
+  const groupTable = (rows: { name: string; tool: string }[]) => {
+    const services = [...new Set(rows.map((r) => r.name))];
+    // The Skills column only where the skills call one of the group's tools.
+    const skills = rows.some((r) => called(r.name, r.tool));
+    return `<div class="wrap"><table class="fixed"><colgroup><col style="width:22%"><col style="width:48%">${skills ? `<col style="width:8%">` : ""}<col></colgroup><thead><tr><th>Service</th><th>Tool</th>${skills ? `<th title="called by the skills">Skills</th>` : ""}<th></th></tr></thead>${services.map((name) => {
+      const tools = rows.filter((r) => r.name === name).map((r) => r.tool);
       const l = listing(name);
-      const flags = [called(name, tool) ? "called by the skills" : "", l && !l.includes(tool) ? pill("down", "not listed by its service") : ""].filter(Boolean).join(" ");
-      return `<tr><td>${serviceLink(name)}</td><td><code>${esc(tool)}</code></td><td>${flags}</td></tr>`;
-    }).join("\n");
-    return `<h2 id="${esc(id)}">${esc(title)} <span class="s">${note} · ${rows.length}</span></h2>
-<div class="wrap"><table><thead><tr><th>Service</th><th>Tool</th><th></th></tr></thead><tbody>${body}</tbody></table></div>`;
+      return `<tbody class="nest">${tools.map((tool, i) => {
+        const gone = l && !l.includes(tool) ? pill("down", "not listed by its service") : "";
+        const cls = [i === 0 ? "start" : "", i === tools.length - 1 ? "end" : ""].join(" ").trim();
+        return `<tr${cls ? ` class="${cls}"` : ""}>${i === 0 ? `<td rowspan="${tools.length}">${serviceLink(name)} <span class="s">${tools.length}</span></td>` : ""}<td><code>${esc(tool)}</code></td>${skills ? `<td>${called(name, tool) ? `<span title="called by the skills">✓</span>` : ""}</td>` : ""}<td>${gone}</td></tr>`;
+      }).join("\n")}</tbody>`;
+    }).join("\n")}</table></div>`;
   };
-  const sections = groups.map(({ group, list, by }) => section(group, group, list, Object.entries(by).flatMap(([name, tools]) => tools.map((tool) => ({ name, tool })))));
-  if (rest.length) sections.push(section("rest", "Not sorted", "in no portal's list yet: decide which portal each belongs in", rest));
+  const sections = portals.map((p) => {
+    const host = p.hostname ? ` · ${esc(p.hostname)}` : "";
+    return `<h2 id="portal-${esc(p.name)}">${esc(p.name)} portal <span class="s">${total(`${p.name} portal`)}${host}</span></h2>
+${Object.entries(p.groups).map(([group, by]) => {
+      const rows = Object.entries(by).flatMap(([name, tools]) => tools.map((tool) => ({ name, tool })));
+      return `<h3 id="${esc(group)}">${esc(group)} <span class="s">${rows.length}</span></h3>\n${groupTable(rows)}`;
+    }).join("\n")}`;
+  });
+  if (rest.length) sections.push(`<h2 id="rest">Not sorted <span class="s">in no portal's list yet: decide which portal each belongs in · ${rest.length}</span></h2>\n${groupTable(rest)}`);
 
   return `${head}<h1>Tools ${state}</h1>
 <p class="s">${polled(s.polled_at, now)} From the suite config's <code>portals</code>: which portal each tool belongs in, grouped by what it's for.</p>
 ${cards}
 ${portalTable}
 <h2>By group</h2>
-<div class="wrap"><table><thead><tr><th>Group</th><th>Portal</th>${names.map((n) => `<th class="n">${serviceLink(n)}</th>`).join("")}<th class="n">All</th></tr></thead><tbody>${matrix.join("\n")}</tbody></table></div>
+<div class="wrap"><table><thead><tr><th>Portal</th><th>Group</th>${names.map((n) => `<th class="n">${serviceLink(n)}</th>`).join("")}<th class="n">All</th></tr></thead>${matrix.join("\n")}</table></div>
 ${sections.join("\n")}
 </body></html>`;
 }

@@ -394,9 +394,12 @@ describe("skills", () => {
     expect(dashboardPage(s, "test", { now: Date.parse("2026-11-16T12:00:00Z") })).toContain(`<a class="card" href="/tools"><strong>7</strong><span class="s">tools · 4 in the authoring portal</span><br><span class="pill up"><span class="dot"></span>every tool sorted</span></a>`);
     const page = toolsPage(s, "test", sorted.poller.config.portals, { "a-mcp": ["one"] }, { now: Date.parse("2026-11-16T12:00:00Z") });
     for (const shown of ["every tool sorted", `<strong>4</strong><span class="s">in the authoring portal</span>`, `<strong>3</strong><span class="s">in the admin portal</span>`,
-      `<a href="#core">core</a>`, `<h2 id="ops">ops <span class="s">admin portal · 2</span></h2>`,
-      `<td><a href="https://a.example/">a</a></td><td><code>one</code></td><td>called by the skills</td>`,
-      `<td><a href="/services/b-mcp">b</a></td><td><code>three</code></td><td></td>`,
+      `<a href="#core">core</a>`, `<h2 id="portal-admin">admin portal <span class="s">3</span></h2>`, `<h3 id="ops">ops <span class="s">2</span></h3>`,
+      // Each portal's name once beside its groups, and each service's once beside its tools.
+      `<td rowspan="2">admin <span class="s">3</span></td>`,
+      `<td rowspan="1"><a href="https://a.example/">a</a> <span class="s">1</span></td><td><code>one</code></td><td><span title="called by the skills">✓</span></td><td></td>`,
+      // No Skills column where the skills call none of the group's tools.
+      `<a href="/services/b-mcp">b</a> <span class="s">1</span></td><td><code>three</code></td><td></td></tr>`,
       `<a href="https://authoring.example.com/">authoring.example.com</a>`, "not read: no Cloudflare token", "not created yet"]) expect(page).toContain(shown);
     expect(page).not.toContain("Not sorted");
     // A suite with no subscriber registry has no such tab, and no page behind it.
