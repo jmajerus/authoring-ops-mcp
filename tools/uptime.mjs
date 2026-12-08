@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Installs the suite's Gatus checks (npm run uptime writes them) on the Gatus host, as the other deploys reach
 // their hosts: SSH as the shared `authoring` login, one `sudo -S` call with the password piped on stdin. Gatus
-// reads every YAML file in its config folder and reloads one that changes, so this writes one file there,
-// authoring-suite.yaml, beside the host's own, and then reads Gatus's API until it reports each check.
+// reads every YAML file in its config folder, so this writes one file there, authoring-suite.yaml, beside the
+// host's own, restarts Gatus when it changed, and then reads Gatus's API until it reports each check.
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,9 +16,9 @@ const USAGE = `Usage: npm run uptime:install -- [--use-folder] [--skip-build]
   Writes Gatus's checks for the suite (what npm run uptime prints) into Gatus's config folder on
   GATUS_DEPLOY_HOST (default authoring@gatus.localdomain) as ${FILE}, then waits until Gatus reports
   every check. The folder is GATUS_CONFIG_PATH from the gatus service when it names a folder.
-  --use-folder   when Gatus reads a single file, move it into a folder of its own beside it and point
-                 the service's GATUS_CONFIG_PATH at that folder (a systemd drop-in), then restart Gatus.
-                 Needed once; nothing else of the host's config changes
+  --use-folder   when Gatus reads a single file, copy it into a folder of its own (GATUS_CONFIG_DIR,
+                 default /etc/gatus), point the service's GATUS_CONFIG_PATH there (a systemd drop-in),
+                 and restart Gatus. Needed once; the old file stays where it was, no longer read
 
 Needs AUTHORING_DEPLOY_PASSWORD in .env, and the authoring login on the Gatus host with sudo.`;
 
@@ -31,16 +31,19 @@ if [ -z "$p" ]; then p="\${wd:-/}/config/config.yaml"; fi
 case "$p" in /*) ;; *) p="\${wd:-/}/$p" ;; esac
 if [ -d "$p" ]; then echo "folder $p"; elif [ -f "$p" ]; then echo "file $p"; else echo "missing $p"; fi`;
 
-/** Moves the one file Gatus reads into a folder of its own and points the service at the folder. */
+/**
+ * Copies the one file Gatus reads into a folder of its own (GATUS_CONFIG_DIR, default /etc/gatus) and points the
+ * service at the folder. A copy, not a move: the file may sit in Gatus's source tree (/opt/gatus/config), which an
+ * update of Gatus expects to find as it was.
+ */
 const useFolder = (file) => {
-  const dir = `${path.posix.dirname(file)}/gatus.d`;
+  const dir = process.env.GATUS_CONFIG_DIR ?? "/etc/gatus";
   return `
 set -e
 mkdir -p ${shellQuote(dir)}
-chown --reference=${shellQuote(path.posix.dirname(file))} ${shellQuote(dir)}
-mv ${shellQuote(file)} ${shellQuote(`${dir}/${path.posix.basename(file)}`)}
+[ -e ${shellQuote(`${dir}/config.yaml`)} ] || cp -p ${shellQuote(file)} ${shellQuote(`${dir}/config.yaml`)}
 mkdir -p /etc/systemd/system/gatus.service.d
-printf '[Service]\\nEnvironment=GATUS_CONFIG_PATH=%s\\n' ${shellQuote(dir)} > /etc/systemd/system/gatus.service.d/config-folder.conf
+printf '[Service]\nEnvironment=GATUS_CONFIG_PATH=%s\n' ${shellQuote(dir)} > /etc/systemd/system/gatus.service.d/config-folder.conf
 systemctl daemon-reload
 systemctl restart gatus
 echo "folder ${dir}"`;
@@ -72,10 +75,16 @@ set -e
 printf %s ${shellQuote(Buffer.from(yaml).toString("base64"))} | base64 -d > ${shellQuote(`${target}.new`)}
 chown --reference=${shellQuote(where)} ${shellQuote(`${target}.new`)}
 chmod 0644 ${shellQuote(`${target}.new`)}
-mv ${shellQuote(`${target}.new`)} ${shellQuote(target)}
-echo "wrote ${target}"`);
+if cmp -s ${shellQuote(`${target}.new`)} ${shellQuote(target)}; then
+  rm ${shellQuote(`${target}.new`)}; echo "unchanged ${target}"
+else
+  mv ${shellQuote(`${target}.new`)} ${shellQuote(target)}
+  # Gatus doesn't always notice a file new to its folder (2026-12-08): a restart loads it for certain.
+  systemctl restart gatus
+  echo "wrote ${target}; restarted gatus"
+fi`);
 
-  // Gatus reloads a changed file by itself; wait until it reports every check, with a result for each.
+  // Wait until Gatus reports every check, with a result for each.
   const keys = names.map((n) => gatusKey(config.uptime.group, n));
   const deadline = Date.now() + 180_000;
   let missing = keys;

@@ -67,10 +67,10 @@ checks are in (`{ "url": "http://gatus.localdomain:8080", "group": "authoring", 
 session opened), and this server's by `self.health`. `npm run uptime:install` puts it on the Gatus host
 (`GATUS_DEPLOY_HOST`, default `authoring@gatus.localdomain`, the same `authoring` login and password as the
 deploys) as `authoring-suite.yaml` in Gatus's config folder, beside the host's own files, which hold the alert
-providers (`alerts` names their types; how each alerts is its `default-alert` there). Gatus reloads it by itself;
-the command waits until Gatus reports every check and prints each one's first result. Gatus has to read a folder
-for that (`GATUS_CONFIG_PATH`); if it reads one file, `--use-folder` moves that file into a folder of its own and
-points the service there, once. This server never reads Gatus; on the LAN its pages show each service's
+providers (`alerts` names their types; how each alerts is its `default-alert` there). It restarts Gatus when
+the file changed, and waits until Gatus reports every check and prints each one's first result. Gatus has to read a folder
+for that (`GATUS_CONFIG_PATH`); if it reads one file, `--use-folder` copies that file into `/etc/gatus` and points
+the service there, once (the old file stays, no longer read). This server never reads Gatus; on the LAN its pages show each service's
 24-hour response time (a badge in the services table, opening its history; a chart on the service's page). Off the
 LAN, Gatus's address shows nowhere.
 
