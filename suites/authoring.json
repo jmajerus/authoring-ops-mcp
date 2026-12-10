@@ -91,7 +91,7 @@
   },
   "skills": {
     "repo": "jmajerus/authoring-skills",
-    "ref": "v0.2.2"
+    "ref": "v0.3.0"
   },
   "uptime": { "url": "http://gatus.localdomain:8080", "group": "authoring", "alerts": ["gotify"] }
 }
