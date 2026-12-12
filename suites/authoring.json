@@ -10,7 +10,7 @@
         "core": {
           "authoring-ops-mcp": ["status", "list_skills", "get_skill"],
           "holdings-mcp": ["find_work", "get_work", "status"],
-          "corpus-mcp": ["search_corpus", "read_book", "get_book_outline", "cite_passage", "pin_citekey", "list_shelves", "list_books", "status"],
+          "corpus-mcp": ["search_corpus", "read_book", "get_book_outline", "cite_passage", "pin_citekey", "list_shelves", "list_books", "status", "find_open_books", "request_open_book"],
           "papers-mcp": ["search_papers", "read_paper", "get_paper_outline", "cite_passage"],
           "quote-mcp": ["search_quotes", "get_quote", "get_concept", "list_concepts", "add_quote", "cite_quote", "propose_quote_fix"],
           "terminology-mcp": ["search_terms", "get_term", "get_graph", "list_sets"],
