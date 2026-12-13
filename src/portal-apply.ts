@@ -1,5 +1,5 @@
 import { type PortalConfig, mergeToolGroups } from "./config.js";
-import { type CloudflareGet, type CloudflarePut, hostOf, isObject, list, matchServers, str, toolNames } from "./portals.js";
+import { type CloudflareGet, type CloudflarePost, type CloudflarePut, CloudflareError, hostOf, isObject, list, matchServers, str, toolNames } from "./portals.js";
 
 /**
  * Sets each Cloudflare portal to what the suite config says, for `npm run portals -- plan | apply`, run by hand
@@ -12,6 +12,9 @@ import { type CloudflareGet, type CloudflarePut, hostOf, isObject, list, matchSe
  * which prompts a linked server shows. A server newly linked shows no prompts.
  *
  * Cloudflare replaces a portal's whole server list on each update, so the body carries every server.
+ *
+ * Before planning, apply has Cloudflare sync each suite server a portal's list names (syncServers), so a tool a
+ * service has just added is in Cloudflare's copy and can be shown at once, not after its two-hourly sync.
  */
 
 /** What changes for one server in one portal. */
@@ -149,6 +152,64 @@ export async function planPortals(
     });
   }
   return plans;
+}
+
+/** One server's sync: the tools Cloudflare gained and lost, or why it failed. */
+export interface ServerSync {
+  service: string;
+  server_id: string;
+  ok: boolean;
+  added: string[];
+  removed: string[];
+  error?: string;
+}
+
+/**
+ * Has Cloudflare sync, one at a time, each server of a suite service that some portal's list names, and says what
+ * each gained or lost. A server that fails is reported and the rest still sync. Servers no list names are left to
+ * Cloudflare's own sync.
+ */
+export async function syncServers(
+  portals: PortalConfig[], services: { name: string; portal_server?: string; public?: string; mcp?: string }[], get: CloudflareGet, post: CloudflarePost,
+): Promise<ServerSync[]> {
+  const servers = list(await get("/access/ai-controls/mcp/servers"));
+  const matched = matchServers(servers, services);
+  const named = new Set(portals.flatMap((p) => Object.keys(mergeToolGroups(p.groups))));
+  const done: ServerSync[] = [];
+  for (const server of servers) {
+    const id = str(server.id);
+    const service = id ? matched.get(id) : undefined;
+    if (!id || !service || !named.has(service)) continue;
+    const before = toolNames(server.tools) ?? [];
+    const attempt = async () => {
+      try {
+        const result = await post(`/access/ai-controls/mcp/servers/${encodeURIComponent(id)}/sync`);
+        const status = isObject(result) ? str(result.status) : undefined;
+        return { result, failed: status !== undefined && !/^ready$/i.test(status) ? `status ${status}` : undefined, retryable: false };
+      } catch (error) {
+        // Cloudflare answers a failed sync with the server as it stands: its tools, status and why.
+        const result = error instanceof CloudflareError ? error.result : undefined;
+        const details = isObject(result) && isObject(result.error_details) ? result.error_details : undefined;
+        const status = isObject(result) ? str(result.status) : undefined;
+        return { result, failed: `${(error as Error).message ?? String(error)}${status ? ` (status ${status})` : ""}`, retryable: details?.retryable === true || !result };
+      }
+    };
+    let tried = await attempt();
+    if (tried.failed && tried.retryable) tried = await attempt();
+    // The answer is the server after syncing; read it again if it doesn't carry the tools.
+    let after = isObject(tried.result) ? toolNames(tried.result.tools) : undefined;
+    if (!after) {
+      try { after = toolNames(list(await get("/access/ai-controls/mcp/servers")).find((s) => str(s.id) === id)?.tools); } catch { /* keep what was there */ }
+    }
+    after ??= before;
+    const details = isObject(tried.result) && isObject(tried.result.error_details) ? tried.result.error_details : undefined;
+    const reauth = details?.status_code === 401 || /reauth/i.test(str(details?.cause) ?? "");
+    done.push({
+      service, server_id: id, ok: !tried.failed, added: after.filter((t) => !before.includes(t)), removed: before.filter((t) => !after.includes(t)),
+      ...(tried.failed ? { error: `${tried.failed}${reauth ? ": reauthenticate the server in Cloudflare (MCP servers, the three dots)" : ""}` } : {}),
+    });
+  }
+  return done;
 }
 
 /** Puts each changed portal, those that hide nothing first, so no tool is in neither portal along the way. */

@@ -16,12 +16,16 @@ const NAME = "authoring-ops-mcp";
 const HOST = process.env.OPS_DEPLOY_HOST ?? `authoring@${NAME}.localdomain`;
 const ENV_NAMES = ["ACCESS_TEAM_DOMAIN", "OPS_POLL_SECONDS", "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_PORTALS_TOKEN"];
 
-const USAGE = `Usage: npm run deploy -- [--provision | --env | --authorize <service>] [--skip-tests]
+const USAGE = `Usage: npm run deploy -- [--provision | --env | --authorize <service>] [--skip-tests] [--skip-portals]
 
   (no flag)        build, test, install this checkout as a new release, restart, health-check, roll
                    back on failure, and record the branch and commit in /var/lib/${NAME}/deployed.json
                    (the server's /health reports it). The release carries the skills at the ref the suite
-                   config pins, from the checkout beside this one (see npm run skills -- --help)
+                   config pins, from the checkout beside this one (see npm run skills -- --help).
+                   Then, if the portal lists (or which Cloudflare server is which service) changed since
+                   the commit the server ran, runs npm run portals -- apply: syncs the servers in
+                   Cloudflare, sets each portal to its list, and has the server poll. Needs
+                   CLOUDFLARE_PORTALS_WRITE_TOKEN in .env; without it, says to run that by hand
   --provision      one-time setup of the LXC (Node 22, ops user, directories)
   --env            copy the server's settings from .env into its /etc/${NAME}/env (mode 0640) and
                    restart: ${ENV_NAMES.join(", ")}.
@@ -32,6 +36,7 @@ const USAGE = `Usage: npm run deploy -- [--provision | --env | --authorize <serv
                    names, restricted to the one command that prints the commit, then read it once from
                    the deployed release as ops. Running it again changes nothing
   --skip-tests     deploy without running the test suite first
+  --skip-portals   deploy without setting the portals, even if their lists changed
 
 Needs AUTHORING_DEPLOY_PASSWORD in .env.`;
 
@@ -118,8 +123,9 @@ systemctl restart ${NAME}.service
 ${WAIT_FOR_HEALTH}`);
 }
 
-async function deploy({ skipTests }) {
+async function deploy({ skipTests, skipPortals }) {
   execFileSync("npm", ["run", "build"], { cwd: root, stdio: "inherit" });
+  const before = await readDeployed();
   if (!skipTests) execFileSync("npm", ["test"], { cwd: root, stdio: "inherit" });
   // The skills at the ref the suite config pins, never the checkout's working files.
   const skills = vendorSkills();
@@ -171,6 +177,46 @@ echo "installed=${id}"
 ls -1dt /opt/${NAME}/releases/* | tail -n +4 | xargs -r rm -rf
 `);
   await writeDeployed({ branch: git(["rev-parse", "--abbrev-ref", "HEAD"]), commit: git(["rev-parse", "HEAD"]), local: true, dirty: git(["status", "--porcelain"]) !== "" });
+  if (!skipPortals) setPortals(before?.commit);
+}
+
+const SUITE = process.env.OPS_SUITE ?? path.join("suites", "authoring.json");
+
+/** What decides each portal: its lists, and which Cloudflare server is which service. */
+function portalSettings(text) {
+  const config = JSON.parse(text);
+  return JSON.stringify({
+    portals: config.portals ?? null,
+    servers: [...(config.services ?? []).map((s) => [s.name, s.portal_server ?? null]), ["self", config.self?.portal_server ?? null]],
+  });
+}
+
+/**
+ * Sets the portals (npm run portals -- apply) when what decides them differs from the commit the server ran, or
+ * when that commit can't be read. The deploy has succeeded by then: a failure here says so and exits 1.
+ */
+function setPortals(previous) {
+  let changed = true;
+  try {
+    const was = previous && execFileSync("git", ["show", `${previous}:${path.relative(root, path.resolve(root, SUITE))}`], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+    if (was) changed = portalSettings(was) !== portalSettings(fs.readFileSync(path.resolve(root, SUITE), "utf8"));
+  } catch { /* the previous commit or its config isn't here: set them to be sure */ }
+  if (!changed) return console.log("\nThe portal lists haven't changed since the last deploy: the portals are left as they are.");
+  if (!process.env.CLOUDFLARE_PORTALS_WRITE_TOKEN?.trim()) {
+    return console.log("\nThe portal lists changed, but CLOUDFLARE_PORTALS_WRITE_TOKEN isn't set: run npm run portals -- apply where it is.");
+  }
+  console.log("\nThe portal lists changed since the last deploy: setting the portals.\n");
+  try {
+    execFileSync("npm", ["run", "-s", "portals", "--", "apply"], { cwd: root, stdio: "inherit" });
+  } catch {
+    console.error("\nDeployed, but setting the portals didn't finish cleanly (above). npm run portals -- apply tries again.");
+    process.exitCode = 1;
+  }
+}
+
+/** What the server ran before this deploy ({ commit, ... }), or undefined if it recorded nothing. */
+async function readDeployed() {
+  try { return JSON.parse((await runAsRoot(`cat ${DEPLOYED} 2>/dev/null || true`)).trim() || "null") ?? undefined; } catch { return undefined; }
 }
 
 function git(args) {
@@ -187,7 +233,7 @@ async function writeDeployed(record) {
 
 async function main(argv) {
   if (argv.includes("--help") || argv.includes("-h")) return console.log(USAGE);
-  const known = new Set(["--provision", "--env", "--skip-tests", "--authorize"]);
+  const known = new Set(["--provision", "--env", "--skip-tests", "--skip-portals", "--authorize"]);
   const at = argv.indexOf("--authorize");
   const target = at >= 0 ? argv[at + 1] : undefined;
   if (at >= 0 && (!target || target.startsWith("-"))) throw new Error(`--authorize needs a service name.\n\n${USAGE}`);
@@ -197,7 +243,7 @@ async function main(argv) {
   if (argv.includes("--provision")) return provision();
   if (argv.includes("--env")) return pushEnv();
   if (target) return authorize(target);
-  return deploy({ skipTests: argv.includes("--skip-tests") });
+  return deploy({ skipTests: argv.includes("--skip-tests"), skipPortals: argv.includes("--skip-portals") });
 }
 
 main(process.argv.slice(2)).catch((error) => {

@@ -12,19 +12,30 @@ import type { PortalConfig, ServiceConfig } from "./config.js";
 
 export type CloudflareGet = (path: string) => Promise<unknown>;
 export type CloudflarePut = (path: string, body: unknown) => Promise<unknown>;
+export type CloudflarePost = (path: string, body?: unknown) => Promise<unknown>;
+
+/** A request Cloudflare refused or failed, with the result it gave anyway (a sync's server, say). */
+export class CloudflareError extends Error {
+  constructor(message: string, readonly result?: unknown) { super(message); }
+}
 
 /** A request to an account's API path (`/access/ai-controls/mcp/portals`), unwrapping Cloudflare's envelope.
  *  Errors say what Cloudflare said, never the token. */
-function cloudflareRequest(account: string, token: string, method: "GET" | "PUT", path: string, body?: unknown) {
+function cloudflareRequest(account: string, token: string, method: "GET" | "PUT" | "POST", path: string, body?: unknown) {
   return (async () => {
     const response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(account)}${path}`, {
-      method, signal: AbortSignal.timeout(method === "GET" ? 10_000 : 30_000),
+      method, signal: AbortSignal.timeout(method === "GET" ? 10_000 : method === "PUT" ? 30_000 : 90_000),
       headers: { authorization: `Bearer ${token}`, accept: "application/json", ...(body === undefined ? {} : { "content-type": "application/json" }) },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
     let answer: { success?: boolean; result?: unknown; errors?: { message?: string }[] } | undefined;
     try { answer = await response.json() as typeof answer; } catch { /* reported below */ }
-    if (!response.ok || !answer?.success) throw new Error(`Cloudflare: HTTP ${response.status}${answer?.errors?.[0]?.message ? `, ${answer.errors[0].message}` : ""}`);
+    if (!response.ok || !answer?.success) {
+      // A failed sync is HTTP 200 with success false, its reason in the server it answers with.
+      const details = isObject(answer?.result) && isObject(answer.result.error_details) ? answer.result.error_details : undefined;
+      const why = answer?.errors?.[0]?.message ?? (details ? [str(details.cause), typeof details.status_code === "number" ? `upstream ${details.status_code}` : undefined].filter(Boolean).join(", ") : undefined);
+      throw new CloudflareError(`Cloudflare: HTTP ${response.status}${why ? `, ${why}` : ""}`, answer?.result);
+    }
     return answer.result;
   })();
 }
@@ -35,6 +46,11 @@ export function cloudflareGet(account: string, token: string): CloudflareGet {
 
 export function cloudflarePut(account: string, token: string): CloudflarePut {
   return (path, body) => cloudflareRequest(account, token, "PUT", path, body);
+}
+
+/** A POST, such as a server's sync, which answers once Cloudflare has listed the server again: given longer. */
+export function cloudflarePost(account: string, token: string): CloudflarePost {
+  return (path, body) => cloudflareRequest(account, token, "POST", path, body);
 }
 
 /** One configured portal, as Cloudflare has it. */

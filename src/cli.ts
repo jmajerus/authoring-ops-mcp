@@ -5,8 +5,8 @@ import { statusOf } from "./mcp.js";
 import { Poller } from "./poller.js";
 import { readHealth } from "./probes.js";
 import { serveHttp, serveStdio } from "./server.js";
-import { type PortalPlan, applyPortals, planPortals } from "./portal-apply.js";
-import { type CloudflareGet, cloudflareGet, cloudflarePut } from "./portals.js";
+import { type PortalPlan, applyPortals, planPortals, syncServers } from "./portal-apply.js";
+import { type CloudflareGet, cloudflareGet, cloudflarePost, cloudflarePut } from "./portals.js";
 import { loadSkills } from "./skills.js";
 import { gatusConfig } from "./uptime.js";
 import { Store } from "./store.js";
@@ -22,8 +22,11 @@ import { Store } from "./store.js";
  *   ops uptime [file]   Gatus's checks for the suite, from the suite config: printed, or written to file.
  *                       npm run uptime:install (tools/uptime.mjs) puts them on the Gatus host.
  *   ops portals plan    What apply would change in each portal, tool by tool. Reads only.
- *   ops portals apply   Sets each portal to its list, with CLOUDFLARE_PORTALS_WRITE_TOKEN (Zero Trust Edit), then
- *                       checks it again. The write token stays on the machine it's run from: never deployed.
+ *   ops portals apply   With CLOUDFLARE_PORTALS_WRITE_TOKEN (Zero Trust Edit): has Cloudflare sync each suite
+ *                       server the lists name, sets each portal to its list, checks it again, and has the deployed
+ *                       server poll now (self.health's /api/poll) so its pages show the result. The write token
+ *                       stays on the machine it's run from: never deployed. npm run deploy runs it when the
+ *                       portal lists changed.
  *
  * With CLOUDFLARE_ACCOUNT_ID and a read-only CLOUDFLARE_PORTALS_TOKEN set, serve and status read the portals too.
  */
@@ -88,7 +91,7 @@ function describe(plan: PortalPlan): string[] {
   return lines;
 }
 
-/** Plans each portal, and with apply, sets it and checks it again. */
+/** Plans each portal, and with apply, syncs the servers first, sets the portals, checks them, and has ops poll. */
 async function portalsPlan(apply: boolean) {
   const config: SuiteConfig = loadConfig();
   if (!config.portals) throw new Error("The suite config has no portals.");
@@ -98,18 +101,55 @@ async function portalsPlan(apply: boolean) {
     ? "Set CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_PORTALS_WRITE_TOKEN (Account: Zero Trust Edit) in .env."
     : "Set CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_PORTALS_TOKEN (Account: Zero Trust Read) in .env.");
   const services = [...config.services, { name: `${config.suite}-ops-mcp`, ...(config.self?.portal_server ? { portal_server: config.self.portal_server } : {}) }];
-  const plans = await planPortals(config.portals, services, cloudflareGet(account, token));
+  const get = cloudflareGet(account, token);
+
+  if (apply) {
+    console.log("Syncing each server the lists name, so Cloudflare has its tools as they are now:");
+    for (const s of await syncServers(config.portals, services, get, cloudflarePost(account, token))) {
+      const what = [s.added.length ? `+ ${names(s.added)}` : "", s.removed.length ? `- ${names(s.removed)}` : ""].filter(Boolean).join("; ");
+      console.log(`  ${s.service} (${s.server_id}): ${s.ok ? what || "no change" : `FAILED, ${s.error}${what ? `; ${what}` : ""}`}`);
+      if (!s.ok) process.exitCode = 1;
+    }
+  }
+
+  const plans = await planPortals(config.portals, services, get);
   console.log(plans.flatMap((p) => ["", ...describe(p)]).join("\n"));
   const changing = plans.filter((p) => p.changed);
-  if (!changing.length) return console.log("\nNothing to change.");
+  if (!changing.length) {
+    console.log("\nNothing to change.");
+    if (apply) await pollOps(config);
+    return;
+  }
   if (plans.some((p) => p.no_server.length)) console.log("\nA service has no Cloudflare server: apply sets the rest, and plan again once it's added.");
-  if (!apply) return console.log(`\n${changing.length} portal${changing.length === 1 ? "" : "s"} to change. npm run portals -- apply sets ${changing.length === 1 ? "it" : "them"}.`);
+  if (!apply) return console.log(`\n${changing.length} portal${changing.length === 1 ? "" : "s"} to change. npm run portals -- apply syncs the servers and sets ${changing.length === 1 ? "it" : "them"}.`);
   console.log("");
   await applyPortals(plans, cloudflarePut(account, token), (p) => console.log(`Set the ${p.name} portal.`));
-  const again = await planPortals(config.portals, services, cloudflareGet(account, token));
+  const again = await planPortals(config.portals, services, get);
   const left = again.filter((p) => p.changed);
-  if (left.length) { process.exitCode = 1; return console.log(`\nStill out of step after applying:${left.flatMap((p) => ["", ...describe(p)]).join("\n")}`); }
-  console.log("Checked again: every portal matches its list. A client sees the change when it reconnects.");
+  if (left.length) {
+    process.exitCode = 1;
+    console.log(`\nStill out of step after applying:${left.flatMap((p) => ["", ...describe(p)]).join("\n")}`);
+  } else console.log("Checked again: every portal matches its list. A client sees the change when it reconnects.");
+  await pollOps(config);
+}
+
+/**
+ * Has the deployed server poll now, so its pages show the portals as just set rather than as last read (hourly).
+ * Its /api/poll answers on the LAN only; from elsewhere this says so and changes nothing.
+ */
+async function pollOps(config: SuiteConfig) {
+  const health = config.self?.health;
+  if (!health) return console.log("The suite config has no self.health: poll the server by hand to see the result there.");
+  const url = health.replace(/\/health\/?$/, "/api/poll");
+  try {
+    const response = await fetch(url, { method: "POST", signal: AbortSignal.timeout(120_000) });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const snapshot = await response.json() as { findings?: { id: string }[] };
+    const portal = (snapshot.findings ?? []).filter((f) => f.id.startsWith("portal"));
+    console.log(`Polled ${new URL(url).host}: ${portal.length ? `${portal.length} portal finding${portal.length === 1 ? "" : "s"} still open (${portal.map((f) => f.id).join(", ")})` : "no portal findings"}.`);
+  } catch (error) {
+    console.log(`Couldn't have ${new URL(url).host} poll (${(error as Error).message}): its pages catch up within the hour, or use Poll now on its admin page.`);
+  }
 }
 
 const commands: Record<string, () => unknown> = {

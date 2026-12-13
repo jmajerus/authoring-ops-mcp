@@ -15,8 +15,8 @@ import { gatusConfig } from "../src/uptime.js";
 import { Poller } from "../src/poller.js";
 import { type ReadInstalled, parseInstalled } from "../src/installed.js";
 import { readHealth } from "../src/probes.js";
-import { applyPortals, planPortals } from "../src/portal-apply.js";
-import { type CloudflareGet, matchServers } from "../src/portals.js";
+import { applyPortals, planPortals, syncServers } from "../src/portal-apply.js";
+import { type CloudflareGet, CloudflareError, matchServers } from "../src/portals.js";
 import { serveHttp } from "../src/server.js";
 import { type SkillSet, describedServers, loadSkills, readSkillFile, skillSummary } from "../src/skills.js";
 import { Store } from "../src/store.js";
@@ -569,6 +569,53 @@ describe("skills", () => {
     expect(puts).toEqual(["/access/ai-controls/mcp/portals/p2", "/access/ai-controls/mcp/portals/p1"]);
     // Applied, the plan is empty.
     expect((await planPortals(suite.portals!, services, get)).map((p) => [p.changed, p.changes.length])).toEqual([[false, 0], [false, 1]]);
+  });
+
+  it("syncs the servers the portal lists name, saying what each gained or lost, and goes on past one that fails", async () => {
+    const portals = { authoring: { hostname: "authoring.example.com", skills: true, groups: { core: { "a-mcp": ["one"], "b-mcp": ["three"] } } } };
+    const suite = parseConfig({ ...JSON.parse(JSON.stringify(config)), portals });
+    let servers: Record<string, unknown>[] = [
+      { id: "a", tools: [{ name: "one" }, { name: "old" }] }, { id: "b", tools: [{ name: "three" }] }, { id: "c", tools: [] },
+    ];
+    const get: CloudflareGet = async () => servers;
+    const posted: string[] = [];
+    const results = await syncServers(suite.portals!, suite.services, get, async (path) => {
+      posted.push(path);
+      if (path.includes("/b/")) throw new Error("Cloudflare: HTTP 502");
+      // a's answer carries no tools: read again.
+      servers = servers.map((s) => (s.id === "a" ? { ...s, tools: [{ name: "one" }, { name: "new" }] } : s));
+      return { id: "a", status: "ready" };
+    });
+    // c is no part of the suite: Cloudflare's own sync is left to it. b, failing with no answer, is tried twice.
+    expect(posted).toEqual(["/access/ai-controls/mcp/servers/a/sync", "/access/ai-controls/mcp/servers/b/sync", "/access/ai-controls/mcp/servers/b/sync"]);
+    expect(results).toEqual([
+      { service: "a-mcp", server_id: "a", ok: true, added: ["new"], removed: ["old"] },
+      { service: "b-mcp", server_id: "b", ok: false, added: [], removed: [], error: "Cloudflare: HTTP 502" },
+    ]);
+    // As Cloudflare fails a sync: HTTP 200, success false, and the server as it stands with why. Retryable, so
+    // tried twice; a 401 says to reauthenticate.
+    const only = suite.services.filter((s) => s.name === "a-mcp");
+    let tries = 0;
+    const [stale] = await syncServers(suite.portals!, only, get, async () => {
+      tries++;
+      throw new CloudflareError("Cloudflare: HTTP 200, Preemptively needs reauth, upstream 401", {
+        status: "stale", tools: [{ name: "one" }, { name: "new" }], error_details: { status_code: 401, retryable: true, is_upstream: true, cause: "Preemptively needs reauth" },
+      });
+    });
+    expect(tries).toBe(2);
+    expect(stale).toEqual({
+      service: "a-mcp", server_id: "a", ok: false, added: [], removed: [],
+      error: "Cloudflare: HTTP 200, Preemptively needs reauth, upstream 401 (status stale): reauthenticate the server in Cloudflare (MCP servers, the three dots)",
+    });
+    // One that fails once and then syncs is no failure; a status other than ready is.
+    tries = 0;
+    const [second] = await syncServers(suite.portals!, only, get, async () => {
+      if (tries++ === 0) throw new CloudflareError("Cloudflare: HTTP 200", { status: "stale", error_details: { retryable: true } });
+      return { status: "ready", tools: [{ name: "one" }, { name: "new" }] };
+    });
+    expect(second.ok).toBe(true);
+    const [waiting] = await syncServers(suite.portals!, only, get, async () => ({ status: "waiting", tools: [{ name: "one" }] }));
+    expect(waiting).toEqual({ service: "a-mcp", server_id: "a", ok: false, added: [], removed: ["new"], error: "status waiting" });
   });
 
   it("writes Gatus's checks from the suite config, and shows their response times on the LAN pages", async () => {

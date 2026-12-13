@@ -115,8 +115,16 @@ To set the portals to their lists, run by hand on a machine with `.env`:
 
 ```sh
 npm run portals -- plan    # what would change, server by server and tool by tool; changes nothing
-npm run portals -- apply   # sets each portal, then reads it again to check
+npm run portals -- apply   # syncs the servers, sets each portal, checks it, and has the server poll
 ```
+
+`apply` does the whole job in order. It has Cloudflare sync each suite server a list names (so a tool a service
+has just added is in Cloudflare's copy now, not after its two-hourly sync, and Sync capabilities in the dashboard
+isn't needed), plans, sets the portals that differ, reads them again to check, and posts to the server's
+`/api/poll` (from `self.health`, on the LAN) so its pages show the result at once rather than at the next hourly
+read. `npm run deploy` runs it after a deploy when the portal lists, or which Cloudflare server is which service,
+changed since the commit the server ran (`--skip-portals` to not). Adding a tool to a portal is then: put it in
+the list, commit, `npm run deploy`.
 
 `apply` needs `CLOUDFLARE_PORTALS_WRITE_TOKEN` (Account: Zero Trust Edit), which stays out of the deploy; `plan` uses it
 if set, else the read-only token. Each suite server a portal should have gets an allowlist (`default_disabled`,
