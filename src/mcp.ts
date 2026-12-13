@@ -37,7 +37,7 @@ export const instructions = (poller: Poller) => instructionsFor(poller.config, !
 export function ownDescriptions(config: SuiteConfig, skills: boolean): Record<string, string> {
   return {
     status: `Every service in the suite in one answer: up or down and since when, version, deployed branch and commit, how many tools it lists, and, for a service run from a fork, how far the fork is ahead of and behind upstream (checked hourly); each terminology subscriber's lag; the suite's tool total, and how many of those each portal's list holds; and each open finding in a line, with its severity and who owns the fix; ${named(config, "findings")} gives the detail. From the last poll, at most a minute or so old.`,
-    findings: "What needs attention across the suite, worst and oldest first: services that are down, deployed from a branch, or deployed with uncommitted changes; subscribers behind or blocked on the terminology; tools the skills call that a service no longer lists, or that the skills' portal leaves out; tools in no portal's list yet; text in the skills' portal that names a tool only another portal has; and, with a Cloudflare token, a portal exposing what its list doesn't say; and one line for each cross-service check that isn't passing (the detail is at its link). Each has a severity (fail: wrong now; drift: healing or waiting for a person), who owns the fix, and when it was first seen.",
+    findings: "What needs attention across the suite, worst and oldest first: services that are down, deployed from a branch, or deployed with uncommitted changes; subscribers behind or blocked on the terminology; tools the skills call that a service no longer lists, or that no portal's list has; tools in no portal's list yet; text in the skills' portal that names a tool only another portal has; and, with a Cloudflare token, a portal exposing what its list doesn't say; and one line for each cross-service check that isn't passing (the detail is at its link). Each has a severity (fail: wrong now; drift: healing or waiting for a person), who owns the fix, and when it was first seen. With workarounds: true, also the places the skills work around a tool, by service, worst first: what's wrong, what the skills do instead, what's wanted, what it costs, and the issue asking for the fix.",
     ...(skills ? {
       list_skills: `The skills written for the ${config.suite} suite, in groups (writing, research aids, and so on) when the skills have them: each one's name, its group, what it's for and when to use it, its files, and any other portal it needs (extra_portals: some of its tools are there, not here). For a session with no skills installed; an installed copy is the one to use. Fetch one with ${named(config, "get_skill")}.`,
       get_skill: "A skill's instructions (its SKILL.md), or another of its files, as text to follow. Read SKILL.md first; it says when to read the others. A skill may tell you to run a script: without a shell, say so and do the step it describes by hand, or skip it and tell the person what went unchecked.",
@@ -64,6 +64,8 @@ function upstreamOf(u: NonNullable<Snapshot["skills"]>["upstream"]) {
   } };
 }
 
+const owed = (s: Snapshot, service: string) => (s.skills?.workarounds ?? []).filter((w) => w.service === service).length;
+
 export function statusOf(s: Snapshot) {
   return {
     suite: s.suite,
@@ -87,6 +89,8 @@ export function statusOf(s: Snapshot) {
         ...(v.health.deployed.dirty ? { dirty: true } : {}),
       } } : {}),
       ...(v.tools ? { tools: v.tools.names.length } : {}),
+      // The skills' known workarounds for its tools: an oddity an agent meets may be a known one (findings has them).
+      ...(owed(s, v.name) ? { workarounds: owed(s, v.name) } : {}),
       ...(v.third_party ? { third_party: true } : {}),
       ...(!v.up ? { error: v.health?.error ?? v.tools?.error } : {}),
     })),
@@ -122,11 +126,13 @@ export function createServer(poller: Poller): McpServer {
   server.registerTool("findings", {
     title: "Open findings",
     description: described.findings,
-    inputSchema: {},
+    inputSchema: { workarounds: z.boolean().optional().describe("Also list the skills' workarounds for each service's tools: what the skills wish a tool did.") },
     annotations: readOnly,
-  }, async () => {
+  }, async ({ workarounds }) => {
     const s = await poller.current();
-    return json({ suite: s.suite, polled_at: s.polled_at, findings: s.findings });
+    const by: Record<string, unknown[]> = {};
+    if (workarounds) for (const w of s.skills?.workarounds ?? []) (by[w.service] ??= []).push(w);
+    return json({ suite: s.suite, polled_at: s.polled_at, findings: s.findings, ...(workarounds ? { workarounds: by } : {}) });
   });
 
   // Read at each call, not here: with skills.auto_sync a poll can serve a newer tag while a session is open.

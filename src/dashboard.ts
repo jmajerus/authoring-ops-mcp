@@ -3,8 +3,8 @@ import { type ForkState, forkLine } from "./github.js";
 import type { StatsState } from "./probes.js";
 import { VERSION } from "./version.js";
 import type { PortalConfig } from "./config.js";
-import type { PortalRow, Snapshot } from "./poller.js";
-import { type ToolUsage, versionLabel } from "./skills.js";
+import type { PortalRow, Snapshot, WorkaroundRow } from "./poller.js";
+import { COST_KINDS, type CostKind, type ToolUsage, hurtsProduct, versionLabel } from "./skills.js";
 import { compareTags } from "./skill-tree.mjs";
 
 /**
@@ -94,6 +94,13 @@ export function ownerOf(f: Finding, services: ServiceState[]): string | undefine
   return best?.name;
 }
 
+/** The skills' workarounds by the service at fault, worst first. */
+const workaroundsBy = (s: Snapshot) => {
+  const by: Record<string, WorkaroundRow[]> = {};
+  for (const w of s.skills?.workarounds ?? []) (by[w.service] ??= []).push(w);
+  return by;
+};
+
 const attention = (n: number) => pill("stale", `${n} need${n === 1 ? "s" : ""} attention`);
 
 function servicesTable(s: Snapshot, now: number, admin: boolean, lan: boolean): string {
@@ -104,6 +111,7 @@ function servicesTable(s: Snapshot, now: number, admin: boolean, lan: boolean): 
     const owner = ownerOf(f, s.services);
     if (owner) owned.set(owner, [...(owned.get(owner) ?? []), f]);
   }
+  const owed = workaroundsBy(s);
   const rows = s.services.map((v) => {
     // A fork's server has no /health: its commit and install time are the ones read from the server.
     const installed = v.fork?.installed;
@@ -114,6 +122,8 @@ function servicesTable(s: Snapshot, now: number, admin: boolean, lan: boolean): 
       v.up && v.tools && !v.tools.ok ? pill("down", "no tool listing") : "",
       v.third_party ? `<span class="s">third party</span>` : "",
       v.fork && forkLine(v.fork) ? `<span class="s">fork: ${esc(forkLine(v.fork))}</span>` : "",
+      // Debt the skills carry for it: a note, not a pill, so it doesn't change how the service stands.
+      owed[v.name]?.length ? `<a class="s" href="${esc(servicePath(v.name))}#workarounds">${owed[v.name].length} workaround${owed[v.name].length === 1 ? "" : "s"}</a>` : "",
       admin && !v.up ? `<span class="s">${esc(v.health?.error ?? v.tools?.error)}</span>` : "",
     ].filter(Boolean).join(" ");
     // The public page links each service's own public page; the admin page links the code.
@@ -385,7 +395,9 @@ export function servicePage(s: Snapshot, name: string, usage: Record<string, Too
     }
     return "<td></td>";
   } : () => "";
-  const rows = listed.map((t) => `<tr><td><code>${esc(t)}</code></td>${portalCell(t)}<td>${usageCell(usage[t])}</td></tr>`);
+  const owed = workaroundsBy(s)[name] ?? [];
+  const marked = (t: string) => `<code>${esc(t)}</code>${workaroundMark(owed, t, "")}`;
+  const rows = listed.map((t) => `<tr><td>${marked(t)}</td>${portalCell(t)}<td>${usageCell(usage[t])}</td></tr>`);
   // A tool the skills call that's gone breaks a skill; one they only mention leaves their text out of date.
   const gone = Object.entries(usage).filter(([t]) => v.tools?.ok && !listed.includes(t));
   rows.push(...gone.map(([t, use]) => `<tr><td><code>${esc(t)}</code></td>${portalCell(t)}<td>${pill(use === "mentioned" ? "stale" : "down", `${use}, not listed`)}</td></tr>`));
@@ -406,6 +418,7 @@ ${v.stats ? statsSection(v.stats, v.stats.owner?.split("/").pop(), now) : ""}
 ${v.fork ? forkSection(v.fork, version, now) : ""}
 <h2>Tools <span class="s">${listed.length}${v.tools && !v.tools.ok ? ", from the last listing that answered" : ""}</span></h2>
 ${rows.length ? `<div class="wrap"><table><thead><tr><th>Tool</th>${portals.length ? `<th title="the portal the suite config puts it in">Portal</th>` : ""}<th title="${SKILLS_TITLE}">Skills</th></tr></thead><tbody>${rows.join("\n")}</tbody></table></div>` : `<p class="s">None listed.</p>`}
+${owed.length ? workaroundsSection(owed) : ""}
 <h2 id="attention">Needs attention${findings.length ? ` <span class="s">${findings.length}</span>` : ""}</h2>
 ${findings.length ? `${lan && v.admin ? `<p>Fixed at ${link(v.admin, `${name} admin`)}.</p>` : ""}
 <ul>${findings.map((f) => `<li>${esc(f.summary)} <span class="s">for ${time(f.first_seen, now)}</span>${lan && f.detail ? ` <span class="s">${esc(f.detail)}</span>` : ""}${lan && f.link ? ` ${link(f.link, "details")}` : ""}</li>`).join("\n")}</ul>` : `<p>${pill("up", "nothing")}</p>`}
@@ -451,6 +464,7 @@ export function toolsPage(s: Snapshot | undefined, suite: string, portals: Porta
     return href ? `<a href="${esc(href)}">${esc(short(name))}</a>` : esc(short(name));
   };
   const listing = (name: string) => { const t = s.services.find((v) => v.name === name)?.tools; return t?.ok ? t.names : undefined; };
+  const owed = workaroundsBy(s);
   const usageOf = (name: string, tool: string) => toolUsage[name]?.[tool];
   const groups = portals.flatMap((p) => Object.entries(p.groups).map(([group, by]) => ({ group, list: `${p.name} portal`, by })));
   const sorted = new Set(groups.flatMap(({ by }) => Object.entries(by).flatMap(([name, tools]) => tools.map((t) => `${name} ${t}`))));
@@ -468,7 +482,10 @@ export function toolsPage(s: Snapshot | undefined, suite: string, portals: Porta
 
   const state = gone.length ? pill("down", `${gone.length} not listed by their service`) : rest.length ? pill("stale", `${rest.length} not sorted`) : pill("up", "every tool sorted");
   const card = (n: number, label: string) => `<div class="card"><strong>${n}</strong><span class="s">${esc(label)}</span></div>`;
-  const cards = `<div class="cards">${card(s.tools_total, "tools in the suite")}${portals.map((p) => card(total(`${p.name} portal`), `in the ${p.name} portal`)).join("")}${rest.length ? card(rest.length, "not sorted") : ""}</div>`;
+  const debt = s.skills?.workarounds ?? [];
+  const harm = debt.filter(hurtsProduct).length;
+  const debtCard = debt.length ? card(debt.length, `workarounds in the skills${harm ? `, ${harm} that can harm the piece` : ""}`) : "";
+  const cards = `<div class="cards">${card(s.tools_total, "tools in the suite")}${portals.map((p) => card(total(`${p.name} portal`), `in the ${p.name} portal`)).join("")}${rest.length ? card(rest.length, "not sorted") : ""}${debtCard}</div>`;
 
   // Each portal as Cloudflare has it.
   const portalRows = (s.portals ?? []).map((p) => {
@@ -503,7 +520,7 @@ export function toolsPage(s: Snapshot | undefined, suite: string, portals: Porta
       return `<tbody class="nest">${tools.map((tool, i) => {
         const gone = l && !l.includes(tool) ? pill("down", "not listed by its service") : "";
         const cls = [i === 0 ? "start" : "", i === tools.length - 1 ? "end" : ""].join(" ").trim();
-        return `<tr${cls ? ` class="${cls}"` : ""}>${i === 0 ? `<td rowspan="${tools.length}">${serviceLink(name)} <span class="s">${tools.length}</span></td>` : ""}<td><code>${esc(tool)}</code></td>${skills ? `<td>${usageCell(usageOf(name, tool))}</td>` : ""}<td>${gone}</td></tr>`;
+        return `<tr${cls ? ` class="${cls}"` : ""}>${i === 0 ? `<td rowspan="${tools.length}">${serviceLink(name)} <span class="s">${tools.length}</span></td>` : ""}<td><code>${esc(tool)}</code>${workaroundMark(owed[name] ?? [], tool, servicePath(name))}</td>${skills ? `<td>${usageCell(usageOf(name, tool))}</td>` : ""}<td>${gone}</td></tr>`;
       }).join("\n")}</tbody>`;
     }).join("\n")}</table></div>`;
   };
@@ -525,6 +542,31 @@ ${portalTable}
 <div class="wrap"><table><thead><tr><th>Portal</th><th>Group</th>${names.map((n) => `<th class="n">${serviceLink(n)}</th>`).join("")}<th class="n">All</th></tr></thead>${matrix.join("\n")}</table></div>
 ${sections.join("\n")}
 </body></html>`;
+}
+
+/** A tool's mark where the skills work around it: a link to the entry on its service's page (`page`, or this page). */
+const workaroundMark = (owed: WorkaroundRow[], tool: string, page: string) => owed.filter((w) => w.tools.includes(tool))
+  .map((w) => ` <a class="s" href="${esc(page)}#workaround-${esc(w.id)}" title="${esc(`the skills work around it: ${w.problem}`)}">workaround</a>`).join("");
+
+/** A cost, as a pill: in the warning colour for those that can harm the finished piece, plain otherwise. */
+const costPill = (c: CostKind) => (c === "silent-miss" || c === "degraded"
+  ? `<span class="pill stale" title="${esc(COST_KINDS[c])}"><span class="dot"></span>${esc(c)}</span>`
+  : `<span class="pill" title="${esc(COST_KINDS[c])}">${esc(c)}</span>`);
+
+/**
+ * A service's page: the workarounds the skills carry for its tools, worst first. Debt it owes, shown, not raised:
+ * each costs every run that follows it, and a fix here lets the skills drop it.
+ */
+function workaroundsSection(owed: WorkaroundRow[]): string {
+  const issue = (w: WorkaroundRow) => (w.issue
+    ? `${link(w.issue, `issue ${w.issue.split("/").pop()}`)}${w.issue_state ? ` <span class="s">${w.issue_state}</span>` : ""}`
+    : `<span class="s">no issue filed</span>`);
+  const items = owed.map((w) => `<li id="workaround-${esc(w.id)}"><p><code>${w.tools.map(esc).join("</code>, <code>")}</code>: ${esc(w.problem)}<br>
+<span class="s">The skills, instead:</span> ${esc(w.workaround)}<br><span class="s">Wanted:</span> ${esc(w.wanted)}</p>
+<p>${w.cost.map(costPill).join(" ")} <span class="s">in ${w.in.length} skill file${w.in.length === 1 ? "" : "s"}</span> · ${issue(w)}</p></li>`);
+  return `<h2 id="workarounds">Workarounds <span class="s">${owed.length}, carried by the skills</span></h2>
+<p class="s">Where the skills route around these tools. Each one costs every run that follows it, and the finished piece when a run misses it; a fix here lets the skills drop it.</p>
+<ul>${items.join("\n")}</ul>`;
 }
 
 /** A group's anchor on the tools page: two portals may each have a group of the same name. */

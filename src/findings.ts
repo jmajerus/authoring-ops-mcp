@@ -1,9 +1,9 @@
 import { type PortalConfig, type ServiceConfig, type SuiteConfig, mergeToolGroups, skillsPortal } from "./config.js";
 import type { PortalsState } from "./portals.js";
-import type { ForkState, SkillsUpstream } from "./github.js";
+import type { ForkState, IssueState, SkillsUpstream } from "./github.js";
 import type { ChecksState, HealthState, StatsState, SubscribersState, ToolsState } from "./probes.js";
 import { compareTags } from "./skill-tree.mjs";
-import type { SkillSet } from "./skills.js";
+import { type SkillSet, hurtsProduct } from "./skills.js";
 import type { Store } from "./store.js";
 
 /**
@@ -61,7 +61,7 @@ export function toolsTotal(services: ServiceState[], skills?: SkillSet, selfList
 
 export function findFindings(
   config: SuiteConfig, services: ServiceState[], subscribers: SubscribersState | undefined, checks: ChecksState | undefined,
-  store: Store, at: string, skills?: SkillSet, portals?: PortalsState, upstream?: SkillsUpstream,
+  store: Store, at: string, skills?: SkillSet, portals?: PortalsState, upstream?: SkillsUpstream, issues: Record<string, IssueState> = {},
 ): Finding[] {
   const found: Candidate[] = [];
   const owner = (name: string) => config.services.find((s: ServiceConfig) => s.name === name)?.repo ?? name;
@@ -150,7 +150,7 @@ export function findFindings(
     }
   }
 
-  if (skills) found.push(...skillFindings(config, services, skills), ...skillGroupFindings(skills),
+  if (skills) found.push(...skillFindings(config, services, skills), ...skillGroupFindings(skills), ...workaroundFindings(config, services, skills, issues),
     ...(config.skills?.auto_sync ? syncFindings(config, skills, upstream, store) : newerSkillsTag(config, skills, upstream)));
   if (config.portals) found.push(...toolListFindings(config, config.portals, services, skills), ...portalTextFindings(config, services));
   if (config.portals && portals) found.push(...portalFindings(config, config.portals, services, portals));
@@ -278,6 +278,44 @@ function portalTextFindings(config: SuiteConfig, services: ServiceState[]): Cand
 function listingOf(name: string, services: ServiceState[], self: string, skills?: SkillSet): string[] | undefined {
   const service = services.find((s) => s.name === name);
   return service ? (service.tools?.ok ? service.tools.names : undefined) : name === self ? ownToolNames(skills) : undefined;
+}
+
+/**
+ * The workarounds the skills carry are known debt, listed on the pages, not raised one by one. A finding is for
+ * something that changed or wants a decision: a tool the entry names is gone (renamed, so the entry is stale, or
+ * replaced, so the workaround may be needless); its issue was closed (the tool may be fixed: drop the workaround);
+ * or one that harms the finished piece (silent-miss, degraded) has no issue asking for the fix.
+ */
+function workaroundFindings(config: SuiteConfig, services: ServiceState[], skills: SkillSet, issues: Record<string, IssueState>): Candidate[] {
+  const repo = skills.version.repo ?? "the skills repository";
+  const self = `${config.suite}-ops-mcp`;
+  const found: Candidate[] = [];
+  for (const w of skills.workarounds ?? []) {
+    const known = w.service === self || services.some((s) => s.name === w.service);
+    const listed = listingOf(w.service, services, self, skills);
+    const gone = listed ? w.tools.filter((t) => !listed.includes(t)) : [];
+    if (!known) {
+      found.push({ id: `workarounds:tool-gone:${w.id}`, severity: "drift", fix: repo, summary: `The skills' workaround ${w.id} names ${w.service}, which isn't a service in the ${config.suite} suite.` });
+    } else if (gone.length) {
+      found.push({
+        id: `workarounds:tool-gone:${w.id}`, severity: "drift", fix: repo,
+        summary: `${w.service} no longer lists ${gone.join(", ")}, which the skills' workaround ${w.id} is for: update the entry, or drop the workaround if the new tool doesn't need it.`,
+      });
+    }
+    if (w.issue && issues[w.issue]?.state === "closed") {
+      found.push({
+        id: `workarounds:issue-closed:${w.id}`, severity: "drift", fix: repo, link: w.issue,
+        summary: `The issue behind the skills' workaround ${w.id} is closed: if ${w.service} now does what's wanted, drop the workaround from ${w.in.length === 1 ? w.in[0] : `its ${w.in.length} files`} and its entry.`,
+      });
+    }
+    if (!w.issue && hurtsProduct(w)) {
+      found.push({
+        id: `workarounds:no-issue:${w.id}`, severity: "drift", fix: config.services.find((s) => s.name === w.service)?.repo ?? (w.service === self ? config.self?.repo ?? self : w.service),
+        summary: `The skills work around ${w.service}'s ${w.tools.join(", ")}, in a way that can leave the finished piece wrong, and no issue asks for the fix: ${w.wanted}`,
+      });
+    }
+  }
+  return found;
 }
 
 /** "a, b, c and 4 more" */

@@ -1,6 +1,6 @@
 // The skills tree as this server serves it, made the same way at deploy (tools/vendor-skills.mjs, from a checkout)
-// and at run time (src/skills-sync.ts, from a GitHub tarball): each skill folder, tools-used.json, and
-// skill-groups.json. Plain JavaScript typed by JSDoc, so the deploy script can use it without a build; tsc (allowJs)
+// and at run time (src/skills-sync.ts, from a GitHub tarball): each skill folder, tools-used.json,
+// skill-groups.json, and workarounds.json. Plain JavaScript typed by JSDoc, so the deploy script can use it without a build; tsc (allowJs)
 // emits it into dist beside the rest.
 import fs from "node:fs";
 import path from "node:path";
@@ -41,7 +41,7 @@ export function highestTagName(names) {
 
 /**
  * Copies the skills tree at `source` into `out` (which must not exist yet, or be empty): each folder holding a
- * SKILL.md, then tools-used.json and skill-groups.json when there. Returns the skills' names and whether
+ * SKILL.md, then tools-used.json, skill-groups.json, and workarounds.json when there. Returns the skills' names and whether
  * tools-used.json came along. A link to a file inside the tree is copied as the file; a link to a folder, out of
  * the tree, or to nothing stops the copy. Throws when there is no skill; the caller removes `out` on failure.
  * @param {string} source
@@ -62,17 +62,19 @@ export function copySkillTree(source, out) {
   fs.mkdirSync(out, { recursive: true });
   for (const skill of skills) copyThrough(tree, path.join(source, skill), path.join(out, skill));
   let toolsUsed = false;
-  for (const file of ["tools-used.json", "skill-groups.json"]) {
+  /** @type {Record<string, (raw: unknown) => string | undefined>} the files whose shape is checked, and how */
+  const checked = { "tools-used.json": toolsUsedError, "workarounds.json": workaroundsError };
+  for (const file of ["tools-used.json", "skill-groups.json", "workarounds.json"]) {
     const from = path.join(source, file);
     if (!fs.existsSync(from) && !isLink(from)) continue;
     copyFile(tree, from, path.join(out, file));
-    if (file !== "tools-used.json") continue;
+    if (!checked[file]) continue;
     // Read from the copy: copyFile has refused a link out of the tree before anything is opened through it.
     let raw;
-    try { raw = JSON.parse(fs.readFileSync(path.join(out, file), "utf8")); } catch (error) { throw new Error(`tools-used.json isn't JSON (${error.message}).`); }
-    const wrong = toolsUsedError(raw);
-    if (wrong) throw new Error(`tools-used.json ${wrong}.`);
-    toolsUsed = true;
+    try { raw = JSON.parse(fs.readFileSync(path.join(out, file), "utf8")); } catch (error) { throw new Error(`${file} isn't JSON (${error.message}).`); }
+    const wrong = checked[file](raw);
+    if (wrong) throw new Error(`${file} ${wrong}.`);
+    if (file === "tools-used.json") toolsUsed = true;
   }
   return { skills, tools_used: toolsUsed };
 }
@@ -127,6 +129,57 @@ export function toolsUsedError(raw) {
         seen.set(`${service} ${tool}`, section);
       }
     }
+  }
+  return undefined;
+}
+
+/**
+ * What a workaround costs, each kind with what it means: whom it falls on, and how. In the order the pages sort
+ * by, the worst for the finished piece first.
+ */
+export const COST_KINDS = {
+  "silent-miss": "an agent that skips the workaround gets a wrong or empty answer, and nothing says so: the finished piece suffers",
+  degraded: "even with the workaround, the result is worse than a fixed tool would give",
+  judgment: "the agent decides something the tool could decide for it",
+  manual: "the owner does something by hand",
+  "extra-call": "every run makes calls a correct tool would make unnecessary",
+  context: "the agent reads instructions or results it otherwise wouldn't",
+};
+
+/**
+ * What's wrong with workarounds.json's shape, or undefined: { workarounds: [entry, ...] }, each entry with a unique
+ * kebab-case id; a service; its tools, a list of names; problem, workaround, and wanted, each a sentence; cost, a
+ * list of COST_KINDS; in, the files that carry it, a list; and, when there, issue, a GitHub issue's URL. Whether
+ * the tools and files match the skills is the skills repository's test; this is what the server needs to show it.
+ * @param {unknown} raw
+ * @returns {string | undefined}
+ */
+export function workaroundsError(raw) {
+  if (!isMap(raw) || !Array.isArray(raw.workarounds)) return "must be { workarounds: [ { id, service, tools, problem, workaround, wanted, cost, in }, ... ] }";
+  const stray = Object.keys(raw).find((k) => k !== "workarounds");
+  if (stray) return `has ${JSON.stringify(stray)} beside workarounds`;
+  const ids = new Set();
+  const text = (/** @type {unknown} */ v) => typeof v === "string" && v.trim() !== "";
+  for (const [i, entry] of raw.workarounds.entries()) {
+    if (!isMap(entry)) return `workarounds[${i}] must be an object`;
+    const id = entry.id;
+    if (typeof id !== "string" || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id)) return `workarounds[${i}] needs a kebab-case id`;
+    if (ids.has(id)) return `has the id ${id} twice`;
+    ids.add(id);
+    if (!text(entry.service)) return `${id} needs a service`;
+    if (!isNames(entry.tools)) return `${id}'s tools must list tool names`;
+    for (const field of ["problem", "workaround", "wanted"]) if (!text(entry[field])) return `${id} needs ${field}`;
+    const cost = entry.cost;
+    if (!Array.isArray(cost) || !cost.length) return `${id}'s cost must list one or more of ${Object.keys(COST_KINDS).join(", ")}`;
+    const unknown = cost.find((c) => typeof c !== "string" || !Object.hasOwn(COST_KINDS, c));
+    if (unknown !== undefined) return `${id}'s cost has ${JSON.stringify(unknown)}: the kinds are ${Object.keys(COST_KINDS).join(", ")}`;
+    if (!Array.isArray(entry.in) || !entry.in.length || !entry.in.every(text)) return `${id}'s in must list the files that carry it`;
+    if (entry.issue !== undefined && (typeof entry.issue !== "string" || !/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/issues\/\d+$/.test(entry.issue))) {
+      return `${id}'s issue must be a GitHub issue's URL`;
+    }
+    const known = ["id", "service", "tools", "problem", "workaround", "wanted", "cost", "in", "issue"];
+    const extra = Object.keys(entry).find((k) => !known.includes(k));
+    if (extra) return `${id} has ${JSON.stringify(extra)}: its fields are ${known.join(", ")}`;
   }
   return undefined;
 }

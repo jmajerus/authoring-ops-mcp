@@ -4,11 +4,11 @@ import {
   type ChecksState, type Deployed, type FetchJson, type ListTools, type StatsState, type SubscribersState, type ToolsState,
   fetchJson, listTools, probeChecks, probeHealth, probeStats, probeSubscribers, probeTools,
 } from "./probes.js";
-import { type ForkState, type GitHubGet, type Installed, type SkillsUpstream, githubGet, githubRepo, probeFork, probeSkillsUpstream } from "./github.js";
+import { type ForkState, type GitHubGet, type Installed, type IssueState, type SkillsUpstream, githubGet, githubRepo, probeFork, probeIssue, probeSkillsUpstream } from "./github.js";
 import { type ReadInstalled, sshInstalled } from "./installed.js";
 import { instructionsFor, ownDescriptions } from "./mcp.js";
 import { type CloudflareGet, type PortalsState, readPortals } from "./portals.js";
-import { type SkillSet, type SkillsVersion, describedServers, extraPortals, skillSummary } from "./skills.js";
+import { type SkillSet, type SkillsVersion, type Workaround, describedServers, extraPortals, skillSummary } from "./skills.js";
 import { type LiveSkills, type SyncSkills, gateBasis, gateProblems } from "./skills-sync.js";
 import { compareTags } from "./skill-tree.mjs";
 import type { SkillsSyncData, Store } from "./store.js";
@@ -36,9 +36,14 @@ export interface Snapshot {
     upstream?: SkillsUpstream;
     /** With skills.auto_sync: what the syncing remembers, and the tag a rollback would go back to. */
     sync?: SkillsSyncData & { rollback_to?: string };
+    /** workarounds.json: where the skills route around a tool, worst first, with each issue's state when read. */
+    workarounds?: WorkaroundRow[];
   };
   findings: Finding[];
 }
+
+/** One workaround the skills carry, for the pages: as workarounds.json has it, and whether its issue is open. */
+export type WorkaroundRow = Workaround & { issue_state?: "open" | "closed" };
 
 /** One portal, for the pages: what its list holds, and what Cloudflare said of it. */
 export interface PortalRow { name: string; hostname?: string; skills: boolean; groups: Record<string, number>; found?: boolean }
@@ -139,6 +144,8 @@ export class Poller {
   private portals: PortalsState | undefined;
   /** The skills repository on GitHub, as last checked: every FORK_SECONDS, or at once on a poll by hand. */
   private skillsUpstream: SkillsUpstream | undefined;
+  /** Each workaround's issue on GitHub, by URL, as last read: every FORK_SECONDS, or at once on a poll by hand. */
+  private readonly issues = new Map<string, IssueState>();
   /** The skills served: the release's own, or with skills.auto_sync the latest tag that passed the safety gate. */
   skills: SkillSet | undefined;
   private readonly live: LiveSkills | undefined;
@@ -246,7 +253,8 @@ export class Poller {
     let upstream = await this.skillsUpstreamOf(at, relist);
     // A newer tag served now shows in this same poll: its findings, its rows, and its numbers against GitHub.
     if (await this.autoSync(services, upstream, at, relist)) upstream = await this.skillsUpstreamOf(at, true);
-    const findings = findFindings(config, services, subscribers, checks, this.store, at, this.skills, portals, upstream);
+    const issues = await this.issuesOf(at, relist);
+    const findings = findFindings(config, services, subscribers, checks, this.store, at, this.skills, portals, upstream, issues);
     this.store.save();
     this.snapshot = {
       suite: config.suite, ...(config.portal ? { portal: config.portal } : {}), polled_at: at, services, ...(config.uptime ? { uptime: config.uptime.url } : {}),
@@ -264,6 +272,10 @@ export class Poller {
         ...(this.skills.groups ? { groups: this.skills.groups.map(({ name, about }) => ({ name, ...(about ? { about } : {}) })) } : {}),
         ...(upstream ? { upstream } : {}),
         ...(config.skills?.auto_sync ? { sync: this.syncView() } : {}),
+        ...(this.skills.workarounds ? { workarounds: this.skills.workarounds.map((w): WorkaroundRow => {
+          const state = w.issue ? issues[w.issue]?.state : undefined;
+          return { ...w, ...(state ? { issue_state: state } : {}) };
+        }) } : {}),
       } } : {}),
       findings,
     };
@@ -359,6 +371,17 @@ export class Poller {
     if (last && !relist && Date.parse(at) - Date.parse(last.checked_at) < FORK_SECONDS * 1000) return last;
     this.skillsUpstream = await probeSkillsUpstream(this.skills.version, this.github, at, last);
     return this.skillsUpstream;
+  }
+
+  /** The issues the skills' workarounds link to, each read every FORK_SECONDS (or now, on a poll by hand), by URL. */
+  private async issuesOf(at: string, relist: boolean): Promise<Record<string, IssueState>> {
+    const urls = [...new Set((this.skills?.workarounds ?? []).flatMap((w) => (w.issue ? [w.issue] : [])))];
+    await Promise.all(urls.map(async (url) => {
+      const last = this.issues.get(url);
+      if (last && !relist && Date.parse(at) - Date.parse(last.checked_at) < FORK_SECONDS * 1000) return;
+      this.issues.set(url, await probeIssue(url, this.github, at, last));
+    }));
+    return Object.fromEntries(urls.flatMap((url) => { const i = this.issues.get(url); return i ? [[url, i]] : []; }));
   }
 
   /** What the portals expose, read from Cloudflare every PORTALS_SECONDS, or now on a poll by hand. */

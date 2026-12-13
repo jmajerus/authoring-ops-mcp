@@ -161,3 +161,25 @@ export async function probeSkillsUpstream(
     return { ok: false, error: (error as Error).message ?? String(error), checked_at: at, ...(last?.head ? { head: last.head } : {}), ...(last?.latest_tag ? { latest_tag: last.latest_tag } : {}) };
   }
 }
+
+/** A GitHub issue's state as last read: open or closed, and when. A read that fails keeps the last state, marked not ok. */
+export interface IssueState { ok: boolean; state?: "open" | "closed"; checked_at: string; error?: string }
+
+/** owner/name and number from https://github.com/owner/name/issues/N, or undefined. */
+export function githubIssue(url: string): { repo: string; number: number } | undefined {
+  const m = url.match(/^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/issues\/(\d+)$/);
+  return m ? { repo: m[1], number: Number(m[2]) } : undefined;
+}
+
+/** Whether an issue is open or closed. A pull request's URL under /issues/ reads the same way. */
+export async function probeIssue(url: string, get: GitHubGet, at: string, last?: IssueState): Promise<IssueState> {
+  const issue = githubIssue(url);
+  try {
+    if (!issue) throw new Error("not a GitHub issue's URL");
+    const answer = await get(`/repos/${issue.repo}/issues/${issue.number}`);
+    if (!isObject(answer) || (answer.state !== "open" && answer.state !== "closed")) throw new Error(`GitHub has no issue ${issue.repo}#${issue.number}`);
+    return { ok: true, state: answer.state, checked_at: at };
+  } catch (error) {
+    return { ok: false, ...(last?.state ? { state: last.state } : {}), checked_at: at, error: (error as Error).message ?? String(error) };
+  }
+}
