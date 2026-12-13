@@ -5,7 +5,7 @@
 - **`authoring-skills` (`tools-used.json`)** only declares how the skills relate to tools — **used** (called by a skill) vs. **mentioned** (named in skill prose, never called) — without knowing or duplicating which portal a tool lives in.
 - **Dashboard tool tables** reflect that split directly: **Portal** comes from `suites/authoring.json`, and **Skills** shows `✓` (used), `mentioned`, or blank.
 
-**Rollout order:** Ship this change in `authoring-ops-mcp` **first** (with backwards compatibility for existing `v0.6.0`/`v0.7.0` tags that still use `{ core, extended, mentioned }` and older `<= v0.5.1` tags that use top-level services + `named_only`), so live auto-sync and rollback remain green. Afterward, `authoring-skills` will simplify `tools-used.json` to `{ used, mentioned }` and cut the next tag.
+**Rollout order (as implemented):** a coordinated cutover, without backwards compatibility, since the suite has one user. `authoring-skills` moves `tools-used.json` to `{ used, mentioned }` and tags it first (`v0.7.1`); this change is then deployed. Tags up to `v0.7.0` are refused by `npm run skills` and by auto-sync, so a rollback can't go back past `v0.7.1`.
 
 ---
 
@@ -28,12 +28,9 @@ Target format in `authoring-skills`:
 (`mentioned` is optional when empty.)
 
 - **`src/skill-tree.mjs` (`toolSections` and `toolsUsedError`)**:
-  - Accept the new two-section shape: `{ used: { service: [tool, ...] }, mentioned?: { service: [tool, ...] } }`.
-  - Keep reading both prior shapes for auto-sync / rollback compatibility:
-    1. Three-section shape (`v0.6.0`–`v0.7.0`): `{ core, extended?, mentioned? }` → merge `core` + `extended` into `used`, keep `mentioned`.
-    2. Legacy shape (`<= v0.5.1`): top-level services + optional `extended` + optional `named_only` → merge top-level + `extended` into `used`, map `named_only` to `mentioned`.
-  - Reject mixed shapes (e.g., `used` alongside `core`/`extended`/`named_only`, or `mentioned` with neither `used` nor `core`), empty `used`, invalid service/tool shapes, and any tool listed twice across sections (including within merged `core` + `extended` for old tags).
-  - Return a normalized `{ used: Record<string, string[]>, mentioned?: Record<string, string[]> }` (or keep helper naming clean across `skill-tree.mjs` and `skills.ts`).
+  - Accept only the two-section shape: `{ used: { service: [tool, ...] }, mentioned?: { service: [tool, ...] } }`.
+  - Reject any other key (so the earlier `{ core, extended, mentioned }` and top-level/`named_only` shapes are refused), a missing or empty `used`, invalid service/tool shapes, and any tool listed twice across sections.
+  - Return `{ used: Record<string, string[]>, mentioned?: Record<string, string[]> }`, or undefined for a file with no `used` section, so an old file reads as no list (a `skills:no-tool-list` finding, and a tag the gate holds back), not as an empty list every check passes.
 
 - **`src/skills.ts`**:
   - Collapse `toolsUsed` + `toolsExtended` on `SkillSet` into `toolsUsed?: Record<string, string[]>` (all tools called by skills) and `toolsMentioned?: Record<string, string[]>`. Remove `toolsExtended` and `calledTools()` (or keep `calledTools` as a thin alias if convenient).
@@ -90,7 +87,7 @@ Separate **Portal** (where the tool lives) from **Skills** (whether skills use o
    - Pass `poller.config.portals` (or a per-service portal map) from `src/server.ts` into `servicePage`.
    - When `portals` is configured, add a **`Portal`** column between `Tool` and `Skills`:
      - Columns: `Tool` | `Portal` | `Skills`
-     - `Portal` cell: the configured portal name from `suites/authoring.json` that lists `(name, tool)` — e.g., `authoring` or `authoring-ext` (optionally linked to `/tools#<group>` with the group name in `title` or muted text, and blank when the tool isn't assigned to any portal yet).
+     - `Portal` cell: the configured portal name from `suites/authoring.json` that lists `(name, tool)` — e.g., `authoring` or `authoring-ext`, linked to `/tools#<portal>/<group>` (two portals may have a group of the same name, so the tools page's group anchors carry the portal too) with the group name in `title`, and blank when the tool isn't assigned to any portal yet.
        - *Naming note:* Using the actual portal names (`authoring` / `authoring-ext`) rather than `core` / `extended` avoids colliding with the `core` group inside the `authoring` portal (e.g. `render_page` is in `authoring` → `reading`) and stays generic across suite configs.
      - `Skills` cell: `✓`, `mentioned`, or blank.
    - For tools in `tools-used.json` that the service no longer lists (`gone`):
@@ -109,8 +106,8 @@ Separate **Portal** (where the tool lives) from **Skills** (whether skills use o
 
 - **`README.md`**: update the `tools-used.json` description (`used` and `mentioned`, with `authoring-ops-mcp` deriving portal membership and `+ authoring-ext` from `suites/authoring.json`) and remove references to `portal-list:skill-ext`.
 - **`tests/ops.test.ts`**:
-  - Test `{ used, mentioned }` parsing and validation (`toolsUsedError` rejects duplicates across `used` and `mentioned`, mixed keys like `used` + `core`, empty `used`, and `mentioned` without `used`/`core`).
-  - Test backwards-compatible loading of `{ core, extended, mentioned }` (`v0.6.0`/`v0.7.0`) and legacy top-level + `named_only` (`<= v0.5.1`).
+  - Test `{ used, mentioned }` parsing and validation (`toolsUsedError` rejects duplicates across `used` and `mentioned`, any other key, empty `used`, and `mentioned` without `used`).
+  - Test that the earlier shapes are refused, and that loading one gives no tool list.
   - Verify `extraPortals` / `skillRows` / `list_skills` / `/skills` still derive `+ authoring-ext` from `used` + `config.portals`.
   - Verify `portalListFindings` and `gateProblems`: a `used` tool in `authoring` or `authoring-ext` passes; a `used` tool in no portal raises `portal-list:skill:<service>:<tool>` and blocks auto-sync.
   - Verify dashboard rendering:
