@@ -3,7 +3,7 @@ import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { type SuiteConfig, mergeToolGroups, skillsPortal } from "./config.js";
+import { type SuiteConfig, mergeToolGroups } from "./config.js";
 import { type ServiceState, ownToolNames } from "./findings.js";
 import { compareTags, copySkillTree, semverOf } from "./skill-tree.mjs";
 import { type SkillSet, loadSkills } from "./skills.js";
@@ -109,8 +109,8 @@ export interface GateProblem { reason: string; fix: string }
 
 /**
  * What would break if `candidate` were served now: no skills, no tools-used.json, a service the suite doesn't
- * have, a tool a service doesn't list, a tool the skills' portal leaves out, or an extended tool (called through
- * another portal) that no portal's list has. A service's last good listing
+ * have, a tool a service doesn't list, or a tool the skills call that no portal's list has (which portal is the
+ * suite config's to say). A service's last good listing
  * counts while it's down, so a tag that calls a missing tool can't slip through then; a service never listed
  * is passed over. Empty: safe to serve.
  */
@@ -120,27 +120,12 @@ export function gateProblems(config: SuiteConfig, services: ServiceState[], cand
   if (!candidate.skills.length) return [{ reason: "no SKILL.md folders found", fix: skillsRepo }];
   if (!candidate.toolsUsed) return [{ reason: "no tools-used.json in tag", fix: skillsRepo }];
   const self = `${config.suite}-ops-mcp`;
-  const home = skillsPortal(config);
-  const inHome = home ? mergeToolGroups(home.groups) : undefined;
+  const inAny = config.portals ? mergeToolGroups(Object.fromEntries(config.portals.map((p) => [p.name, mergeToolGroups(p.groups)]))) : undefined;
   const problems: GateProblem[] = [];
   for (const [name, tools] of Object.entries(candidate.toolsUsed)) {
     const service = services.find((s) => s.name === name);
     if (!service && name !== self) {
       problems.push({ reason: `it calls tools on ${name}, which isn't a service in the ${config.suite} suite`, fix: skillsRepo });
-      continue;
-    }
-    const listed = service ? (service.tools?.ok || service.tools?.ok_at ? service.tools.names : undefined) : ownToolNames(candidate);
-    const missing = listed ? tools.filter((t) => !listed.includes(t)) : [];
-    if (missing.length) problems.push({ reason: `${name} doesn't list ${missing.join(", ")}`, fix: `${config.services.find((s) => s.name === name)?.repo ?? name}; or ${skillsRepo}` });
-    const left = inHome ? tools.filter((t) => !missing.includes(t) && !inHome[name]?.includes(t)) : [];
-    if (left.length) problems.push({ reason: `the ${home!.name} portal's list leaves out ${name}'s ${left.join(", ")}`, fix: `${repo} (portals.${home!.name})` });
-  }
-  // Called through another portal (extended): listed by the service, and in some portal's list, whichever.
-  const inAny = config.portals ? mergeToolGroups(Object.fromEntries(config.portals.map((p) => [p.name, mergeToolGroups(p.groups)]))) : undefined;
-  for (const [name, tools] of Object.entries(candidate.toolsExtended ?? {})) {
-    const service = services.find((s) => s.name === name);
-    if (!service && name !== self) {
-      problems.push({ reason: `its extended skills call tools on ${name}, which isn't a service in the ${config.suite} suite`, fix: skillsRepo });
       continue;
     }
     const listed = service ? (service.tools?.ok || service.tools?.ok_at ? service.tools.names : undefined) : ownToolNames(candidate);
@@ -163,7 +148,7 @@ export function checkCandidateSkills(config: SuiteConfig, services: ServiceState
  */
 export function gateBasis(config: SuiteConfig, services: ServiceState[]): string {
   const listings = services.map((s) => [s.name, s.tools?.ok || s.tools?.ok_at ? [...s.tools.names].sort() : null]);
-  // Every portal: an extended tool held back for want of a list passes once any portal's list has it.
+  // Every portal: a tool held back for want of a list passes once any portal's list has it.
   const portals = config.portals?.map((p) => [p.name, p.skills, mergeToolGroups(p.groups)]) ?? null;
   return createHash("sha256").update(JSON.stringify([listings, portals])).digest("hex").slice(0, 16);
 }

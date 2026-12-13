@@ -4,7 +4,7 @@ import type { StatsState } from "./probes.js";
 import { VERSION } from "./version.js";
 import type { PortalConfig } from "./config.js";
 import type { PortalRow, Snapshot } from "./poller.js";
-import { SECTION_TITLES, type ToolSection, versionLabel } from "./skills.js";
+import { type ToolUsage, versionLabel } from "./skills.js";
 import { compareTags } from "./skill-tree.mjs";
 
 /**
@@ -368,17 +368,27 @@ const waiting = (suite: string, title: string, current: Tab, lan: boolean) =>
   `${top(`${title} · ${suite} suite`, current, undefined, lan)}<h1>${esc(title)}</h1><p class="s">The first poll is still running. This page reloads by itself.</p></body></html>`;
 
 /**
- * One service, as this server sees it from the last poll: up or down, its version and tools, which of them the
- * skills call, and its findings. Public, so as safe as the public page: summaries only, no addresses or errors.
+ * One service, as this server sees it from the last poll: up or down, its version and tools, the portal the suite
+ * config puts each in, which of them the skills call or mention, and its findings. Public, so as safe as the public
+ * page: summaries only, no addresses or errors.
  */
-export function servicePage(s: Snapshot, name: string, sections: Record<string, ToolSection> = {}, now = Date.now(), lan = false): string | undefined {
+export function servicePage(s: Snapshot, name: string, usage: Record<string, ToolUsage> = {}, now = Date.now(), lan = false, portals: PortalConfig[] = []): string | undefined {
   const v = s.services.find((x) => x.name === name);
   if (!v) return undefined;
   const listed = v.tools?.names ?? [];
-  const rows = listed.map((t) => `<tr><td><code>${esc(t)}</code></td><td>${sectionCell(sections[t])}</td></tr>`);
+  // The Portal column when the suite config sorts tools into portals: the portal whose list has the tool, linked to
+  // its group on the tools page; blank for one in no list yet.
+  const portalCell = portals.length ? (tool: string) => {
+    for (const p of portals) {
+      const group = Object.entries(p.groups).find(([, by]) => by[name]?.includes(tool))?.[0];
+      if (group) return `<td><a href="/tools#${encodeURIComponent(group)}" title="${esc(group)}">${esc(p.name)}</a></td>`;
+    }
+    return "<td></td>";
+  } : () => "";
+  const rows = listed.map((t) => `<tr><td><code>${esc(t)}</code></td>${portalCell(t)}<td>${usageCell(usage[t])}</td></tr>`);
   // A tool the skills call that's gone breaks a skill; one they only mention leaves their text out of date.
-  const gone = Object.entries(sections).filter(([t]) => v.tools?.ok && !listed.includes(t));
-  rows.push(...gone.map(([t, section]) => `<tr><td><code>${esc(t)}</code></td><td>${pill(section === "mentioned" ? "stale" : "down", `${section}, not listed`)}</td></tr>`));
+  const gone = Object.entries(usage).filter(([t]) => v.tools?.ok && !listed.includes(t));
+  rows.push(...gone.map(([t, use]) => `<tr><td><code>${esc(t)}</code></td>${portalCell(t)}<td>${pill(use === "mentioned" ? "stale" : "down", `${use}, not listed`)}</td></tr>`));
   const findings = s.findings.filter((f) => ownerOf(f, s.services) === name);
   const version = v.health?.version ?? v.tools?.version;
   const about = [
@@ -395,7 +405,7 @@ ${lan && v.uptime ? `<h2>Response time <span class="s">24 hours, from ${link(v.u
 ${v.stats ? statsSection(v.stats, v.stats.owner?.split("/").pop(), now) : ""}
 ${v.fork ? forkSection(v.fork, version, now) : ""}
 <h2>Tools <span class="s">${listed.length}${v.tools && !v.tools.ok ? ", from the last listing that answered" : ""}</span></h2>
-${rows.length ? `<div class="wrap"><table><thead><tr><th>Tool</th><th title="its section of the skills' tools-used.json">Skills</th></tr></thead><tbody>${rows.join("\n")}</tbody></table></div>` : `<p class="s">None listed.</p>`}
+${rows.length ? `<div class="wrap"><table><thead><tr><th>Tool</th>${portals.length ? `<th title="the portal the suite config puts it in">Portal</th>` : ""}<th title="${SKILLS_TITLE}">Skills</th></tr></thead><tbody>${rows.join("\n")}</tbody></table></div>` : `<p class="s">None listed.</p>`}
 <h2 id="attention">Needs attention${findings.length ? ` <span class="s">${findings.length}</span>` : ""}</h2>
 ${findings.length ? `${lan && v.admin ? `<p>Fixed at ${link(v.admin, `${name} admin`)}.</p>` : ""}
 <ul>${findings.map((f) => `<li>${esc(f.summary)} <span class="s">for ${time(f.first_seen, now)}</span>${lan && f.detail ? ` <span class="s">${esc(f.detail)}</span>` : ""}${lan && f.link ? ` ${link(f.link, "details")}` : ""}</li>`).join("\n")}</ul>` : `<p>${pill("up", "nothing")}</p>`}
@@ -425,12 +435,12 @@ function portalState(s: Snapshot, p: PortalRow): string {
 }
 
 /**
- * Every tool the suite lists, as the suite config sorts them into portals: each portal's groups, with each tool's
- * section of tools-used.json (core, extended, mentioned) and any a list names that its service no longer lists;
+ * Every tool the suite lists, as the suite config sorts them into portals: each portal's groups, with whether the
+ * skills call or mention each tool (tools-used.json) and any a list names that its service no longer lists;
  * tools no portal has yet; and, with a Cloudflare token, whether each portal exposes what its list says. Public, as
  * the service pages are: tool names and portal hostnames only.
  */
-export function toolsPage(s: Snapshot | undefined, suite: string, portals: PortalConfig[] = [], toolSections: Record<string, Record<string, ToolSection>> = {}, options: PageOptions = {}): string {
+export function toolsPage(s: Snapshot | undefined, suite: string, portals: PortalConfig[] = [], toolUsage: Record<string, Record<string, ToolUsage>> = {}, options: PageOptions = {}): string {
   const { lan = false, now = Date.now() } = options;
   if (!s) return waiting(suite, "Tools", "tools", lan);
   const head = top(`tools · ${s.suite} suite`, "tools", s, lan);
@@ -441,7 +451,7 @@ export function toolsPage(s: Snapshot | undefined, suite: string, portals: Porta
     return href ? `<a href="${esc(href)}">${esc(short(name))}</a>` : esc(short(name));
   };
   const listing = (name: string) => { const t = s.services.find((v) => v.name === name)?.tools; return t?.ok ? t.names : undefined; };
-  const sectionOf = (name: string, tool: string) => toolSections[name]?.[tool];
+  const usageOf = (name: string, tool: string) => toolUsage[name]?.[tool];
   const groups = portals.flatMap((p) => Object.entries(p.groups).map(([group, by]) => ({ group, list: `${p.name} portal`, by })));
   const sorted = new Set(groups.flatMap(({ by }) => Object.entries(by).flatMap(([name, tools]) => tools.map((t) => `${name} ${t}`))));
   const rest = s.services.flatMap((v) => (v.tools?.names ?? []).filter((t) => !sorted.has(`${v.name} ${t}`)).map((t) => ({ name: v.name, tool: t })));
@@ -450,10 +460,10 @@ export function toolsPage(s: Snapshot | undefined, suite: string, portals: Porta
   const total = (list: string) => groups.filter((g) => g.list === list).reduce((n, g) => n + count(g.by), 0);
 
   if (!groups.length) {
-    const rows = s.services.flatMap((v) => (v.tools?.names ?? []).map((t) => `<tr><td>${serviceLink(v.name)}</td><td><code>${esc(t)}</code></td><td>${sectionCell(sectionOf(v.name, t))}</td></tr>`));
+    const rows = s.services.flatMap((v) => (v.tools?.names ?? []).map((t) => `<tr><td>${serviceLink(v.name)}</td><td><code>${esc(t)}</code></td><td>${usageCell(usageOf(v.name, t))}</td></tr>`));
     return `${head}<h1>Tools <span class="s">${s.tools_total}</span></h1>
 <p class="s">The suite config sorts none of them: set <code>portals</code> to say which portal each belongs in.</p>
-<div class="wrap"><table><thead><tr><th>Service</th><th>Tool</th><th title="its section of the skills' tools-used.json">Skills</th></tr></thead><tbody>${rows.join("\n")}</tbody></table></div></body></html>`;
+<div class="wrap"><table><thead><tr><th>Service</th><th>Tool</th><th title="${SKILLS_TITLE}">Skills</th></tr></thead><tbody>${rows.join("\n")}</tbody></table></div></body></html>`;
   }
 
   const state = gone.length ? pill("down", `${gone.length} not listed by their service`) : rest.length ? pill("stale", `${rest.length} not sorted`) : pill("up", "every tool sorted");
@@ -486,14 +496,14 @@ export function toolsPage(s: Snapshot | undefined, suite: string, portals: Porta
   const groupTable = (rows: { name: string; tool: string }[]) => {
     const services = [...new Set(rows.map((r) => r.name))];
     // The Skills column only where tools-used.json has one of the group's tools.
-    const skills = rows.some((r) => sectionOf(r.name, r.tool));
-    return `<div class="wrap"><table class="fixed"><colgroup><col style="width:22%"><col style="width:44%">${skills ? `<col style="width:12%">` : ""}<col></colgroup><thead><tr><th>Service</th><th>Tool</th>${skills ? `<th title="its section of the skills' tools-used.json">Skills</th>` : ""}<th></th></tr></thead>${services.map((name) => {
+    const skills = rows.some((r) => usageOf(r.name, r.tool));
+    return `<div class="wrap"><table class="fixed"><colgroup><col style="width:22%"><col style="width:44%">${skills ? `<col style="width:10%">` : ""}<col></colgroup><thead><tr><th>Service</th><th>Tool</th>${skills ? `<th title="${SKILLS_TITLE}">Skills</th>` : ""}<th></th></tr></thead>${services.map((name) => {
       const tools = rows.filter((r) => r.name === name).map((r) => r.tool);
       const l = listing(name);
       return `<tbody class="nest">${tools.map((tool, i) => {
         const gone = l && !l.includes(tool) ? pill("down", "not listed by its service") : "";
         const cls = [i === 0 ? "start" : "", i === tools.length - 1 ? "end" : ""].join(" ").trim();
-        return `<tr${cls ? ` class="${cls}"` : ""}>${i === 0 ? `<td rowspan="${tools.length}">${serviceLink(name)} <span class="s">${tools.length}</span></td>` : ""}<td><code>${esc(tool)}</code></td>${skills ? `<td>${sectionCell(sectionOf(name, tool))}</td>` : ""}<td>${gone}</td></tr>`;
+        return `<tr${cls ? ` class="${cls}"` : ""}>${i === 0 ? `<td rowspan="${tools.length}">${serviceLink(name)} <span class="s">${tools.length}</span></td>` : ""}<td><code>${esc(tool)}</code></td>${skills ? `<td>${usageCell(usageOf(name, tool))}</td>` : ""}<td>${gone}</td></tr>`;
       }).join("\n")}</tbody>`;
     }).join("\n")}</table></div>`;
   };
@@ -517,8 +527,10 @@ ${sections.join("\n")}
 </body></html>`;
 }
 
-/** A tool's section of tools-used.json, for the Skills column: core, extended, or mentioned, with what it means. */
-const sectionCell = (section: ToolSection | undefined) => (section ? `<span title="${esc(SECTION_TITLES[section])}">${section}</span>` : "");
+/** The Skills column's head, and its cell: ✓ for a tool the skills call, "mentioned" for one their text only names. */
+const SKILLS_TITLE = "whether the skills call or mention this tool";
+const usageCell = (usage: ToolUsage | undefined) =>
+  usage === "used" ? `<span title="called by the skills">✓</span>` : usage === "mentioned" ? `<span title="named in the skills' text, not called">mentioned</span>` : "";
 
 /** The skills tab: what each skill does, the services it works through, and whether its tools are still there. */
 export function skillsPage(s: Snapshot | undefined, suite: string, options: PageOptions = {}): string {

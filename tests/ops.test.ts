@@ -22,7 +22,7 @@ import { type CloudflareGet, CloudflareError, matchServers } from "../src/portal
 import { healthStatus, serveHttp } from "../src/server.js";
 import { copySkillTree, toolSections, toolsUsedError } from "../src/skill-tree.mjs";
 import { LiveSkills, SyncError, fetchAndMaterializeTag, gateBasis, gateProblems, loadActiveSkills } from "../src/skills-sync.js";
-import { type SkillSet, describedServers, toolSectionMap, loadSkills, readSkillFile, skillSummary } from "../src/skills.js";
+import { type SkillSet, describedServers, toolUsageMap, loadSkills, readSkillFile, skillSummary } from "../src/skills.js";
 import { Store } from "../src/store.js";
 
 const config = parseConfig({
@@ -43,7 +43,7 @@ const config = parseConfig({
 const pillHtml = (state: string, label: string) => `<span class="pill ${state}"><span class="dot"></span>${label}</span>`;
 
 /** A vendored skills folder: one skill calling a-mcp's `one` and naming `two_more`, with a shared file. */
-function skillsDir(toolsUsed: unknown = { "a-mcp": ["one"] }): string {
+function skillsDir(toolsUsed: unknown = { used: { "a-mcp": ["one"] } }): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ops-skills-"));
   fs.mkdirSync(path.join(dir, "survey"));
   fs.writeFileSync(path.join(dir, "survey/SKILL.md"), "---\nname: survey\ndescription: Survey a topic. Use when asked what the library has.\n---\n\n# Survey\n\nRead [library.md](library.md). Call `one`, then `two_more` and `check`; report `page_label`.\n");
@@ -119,11 +119,11 @@ describe("config", () => {
     expect(shipped.services.map((s) => s.name)).toContain("zotero-mcp");
     expect(shipped.subscribers?.lag_minutes).toBe(30);
     // A working session reaches every tool the skills call (the poll checks the vendored copy; this, the one in the repo).
-    // mentioned holds tools the skills' text names without calling: no session needs those. extended holds tools the
-    // skills call through another portal: some portal must have each.
-    const { core: used, extended = {} } = toolSections(JSON.parse(fs.readFileSync("skills/tools-used.json", "utf8"))) as { core: Record<string, string[]>; extended?: Record<string, string[]> };
-    for (const [service, tools] of Object.entries(used)) expect(shipped.portals?.find((p) => p.skills)?.groups.core[service]).toEqual(expect.arrayContaining(tools));
-    for (const [service, tools] of Object.entries(extended)) {
+    // mentioned holds tools the skills' text names without calling: no session needs those. Each used one is in some
+    // portal's list; which, the suite config says.
+    // (A copy vendored before used and mentioned has no list to check; npm run skills refuses such a tag now.)
+    const { used } = toolSections(JSON.parse(fs.readFileSync("skills/tools-used.json", "utf8"))) ?? { used: {} };
+    for (const [service, tools] of Object.entries(used)) {
       for (const tool of tools) expect(shipped.portals?.some((p) => Object.values(p.groups).some((g) => g[service]?.includes(tool))), `${service} ${tool}`).toBe(true);
     }
     expect(shipped.services.find((s) => s.name === "zotero-mcp")!.fork).toMatchObject({ installed: { ssh: expect.stringMatching(/@/) }, deploy_command: expect.any(String) });
@@ -343,7 +343,7 @@ describe("skills", () => {
     expect(describedServers("Find gaps, through the Authoring Portal MCP servers (a, b-mcp, nowhere). Reports.")).toEqual(["a", "b-mcp", "nowhere"]);
 
     // a-mcp lists one and two, not check, which survey calls.
-    const dir = skillsDir({ "a-mcp": ["one", "check"], "b-mcp": ["three"] });
+    const dir = skillsDir({ used: { "a-mcp": ["one", "check"], "b-mcp": ["three"] } });
     fs.mkdirSync(path.join(dir, "named"));
     fs.writeFileSync(path.join(dir, "named/SKILL.md"), "---\nname: named\ndescription: Name things, through the Authoring Portal MCP servers (b, nowhere). Use when.\n---\n\nCall `one`.\n");
     // The reference every skill carries names b-mcp's tool; it doesn't make survey a b-mcp skill.
@@ -379,7 +379,7 @@ describe("skills", () => {
   });
 
   it("reports a tool a skill names that the list doesn't watch, a service the suite lacks, and a missing list", async () => {
-    const a = world(loadSkills(skillsDir({ "a-mcp": ["one"], "z-mcp": ["gone"] })));
+    const a = world(loadSkills(skillsDir({ used: { "a-mcp": ["one"], "z-mcp": ["gone"] } })));
     a.w.tools["http://b/mcp"] = ["check", "three", "two_more"];
     expect(ids(await a.poller.poll()).sort()).toEqual(["skills:service:z-mcp", "skills:unwatched:b-mcp:check", "skills:unwatched:b-mcp:two_more"]);
     const b = world(loadSkills(skillsDir(null)));
@@ -494,12 +494,9 @@ describe("skills", () => {
   });
 
   it("watches tools the skills' text names without calling (mentioned) for renames, without counting them as called", async () => {
-    const skills = loadSkills(skillsDir({ core: { "a-mcp": ["one"] }, mentioned: { "b-mcp": ["check", "two_more"] } }))!;
+    const skills = loadSkills(skillsDir({ used: { "a-mcp": ["one"] }, mentioned: { "b-mcp": ["check", "two_more"] } }))!;
     expect(skills.toolsUsed).toEqual({ "a-mcp": ["one"] });
     expect(skills.toolsMentioned).toEqual({ "b-mcp": ["check", "two_more"] });
-    // A file from before the sections (tags up to v0.5.1) reads the same.
-    const old = loadSkills(skillsDir({ "a-mcp": ["one"], named_only: { "b-mcp": ["check", "two_more"] } }))!;
-    expect([old.toolsUsed, old.toolsMentioned, old.toolsExtended]).toEqual([skills.toolsUsed, skills.toolsMentioned, undefined]);
     const { w, poller } = world(skills);
     w.tools["http://b/mcp"] = ["check", "three", "two_more"];
     expect((await poller.poll()).findings).toEqual([]);
@@ -533,12 +530,12 @@ describe("skills", () => {
     expect(statusOf(s)).toMatchObject({ portals: [{ name: "authoring", hostname: "authoring.example.com", tools: 4, groups: { core: 4 } }, { name: "admin", tools: 3, groups: { ops: 2, library: 1 } }] });
     expect(dashboardPage(s, "test", { admin: true, now: Date.parse("2026-11-16T12:00:00Z") })).toContain(`; 4 in the authoring portal and 3 in the admin portal, <a href="/tools">by group</a>`);
     expect(dashboardPage(s, "test", { now: Date.parse("2026-11-16T12:00:00Z") })).toContain(`<a class="card" href="/tools"><strong>7</strong><span class="s">tools · 4 in the authoring portal</span><br><span class="pill up"><span class="dot"></span>every tool sorted</span></a>`);
-    const page = toolsPage(s, "test", sorted.poller.config.portals, { "a-mcp": { one: "core" } }, { now: Date.parse("2026-11-16T12:00:00Z") });
+    const page = toolsPage(s, "test", sorted.poller.config.portals, { "a-mcp": { one: "used" } }, { now: Date.parse("2026-11-16T12:00:00Z") });
     for (const shown of ["every tool sorted", `<strong>4</strong><span class="s">in the authoring portal</span>`, `<strong>3</strong><span class="s">in the admin portal</span>`,
       `<a href="#core">core</a>`, `<h2 id="portal-admin">admin portal <span class="s">3</span></h2>`, `<h3 id="ops">ops <span class="s">2</span></h3>`,
       // Each portal's name once beside its groups, and each service's once beside its tools.
       `<td rowspan="2">admin <span class="s">3</span></td>`,
-      `<td rowspan="1"><a href="https://a.example/">a</a> <span class="s">1</span></td><td><code>one</code></td><td><span title="core: the skills call it through their own portal">core</span></td><td></td>`,
+      `<td rowspan="1"><a href="https://a.example/">a</a> <span class="s">1</span></td><td><code>one</code></td><td><span title="called by the skills">✓</span></td><td></td>`,
       // No Skills column where the skills call none of the group's tools.
       `<a href="/services/b-mcp">b</a> <span class="s">1</span></td><td><code>three</code></td><td></td></tr>`,
       `<a href="https://authoring.example.com/">authoring.example.com</a>`, "not read: no Cloudflare token", "not created yet"]) expect(page).toContain(shown);
@@ -560,13 +557,19 @@ describe("skills", () => {
     sorted.w.tools["http://b/mcp"] = new Error("HTTP 500");
     expect(ids(await sorted.poller.poll(true))).toEqual(["down:b-mcp"]);
 
-    // The skills call a-mcp's one, which only the admin portal has.
-    const astray = world(loadSkills(skillsDir()), undefined, withPortals({
+    // The skills call a-mcp's one: in the admin portal is as good as in theirs; in no portal, no session reaches it.
+    const elsewhere = world(loadSkills(skillsDir()), undefined, withPortals({
       authoring: { skills: true, groups: { core: { "test-ops-mcp": ["status", "list_skills", "get_skill", "findings"] } } },
       admin: { groups: { ops: { "a-mcp": ["one", "two"], "b-mcp": ["three"] } } },
     }));
-    expect((await astray.poller.poll()).findings.map((f) => [f.id, f.fix])).toEqual([
-      ["portal-list:skill:a-mcp:one", "test-ops-mcp (portals.authoring); or me/skills, if the skills shouldn't need it"],
+    expect((await elsewhere.poller.poll()).findings).toEqual([]);
+    const astray = world(loadSkills(skillsDir()), undefined, withPortals({
+      authoring: { skills: true, groups: { core: { "test-ops-mcp": ["status", "list_skills", "get_skill", "findings"] } } },
+      admin: { groups: { ops: { "a-mcp": ["two"], "b-mcp": ["three"] } } },
+    }));
+    expect((await astray.poller.poll()).findings.map((f) => [f.id, f.fix]).sort()).toEqual([
+      ["portal-list:skill:a-mcp:one", "test-ops-mcp (portals); or me/skills, if the skills shouldn't need it"],
+      ["tools:unsorted:a-mcp:one", "test-ops-mcp (portals)"],
     ]);
   });
 
@@ -634,7 +637,7 @@ describe("skills", () => {
       ext: { groups: { more: { "a-mcp": ["two_tool"], "b-mcp": ["fix_it"], "test-ops-mcp": ["findings"] } } },
     };
     const suite = parseConfig({ ...JSON.parse(JSON.stringify(config)), self: {}, portals });
-    const { w, poller } = world(loadSkills(skillsDir({ "a-mcp": ["one_tool"] })), undefined, suite);
+    const { w, poller } = world(loadSkills(skillsDir({ used: { "a-mcp": ["one_tool"] } })), undefined, suite);
     w.tools["http://a/mcp"] = {
       names: ["one_tool", "two_tool"],
       // two_tool is named three times: plainly twice (instructions and one_tool), and once with where it is.
@@ -830,7 +833,7 @@ describe("vendoring the skills", () => {
     fs.writeFileSync(path.join(checkout, "survey/SKILL.md"), "---\nname: survey\ndescription: d\n---\n");
     fs.writeFileSync(path.join(checkout, "shared/library.md"), "# shared\n");
     fs.symlinkSync("../shared/library.md", path.join(checkout, "survey/library.md"));
-    fs.writeFileSync(path.join(checkout, "tools-used.json"), JSON.stringify({ "a-mcp": ["one"] }));
+    fs.writeFileSync(path.join(checkout, "tools-used.json"), JSON.stringify({ used: { "a-mcp": ["one"] } }));
     fs.writeFileSync(path.join(checkout, "skill-groups.json"), JSON.stringify({ groups: [{ name: "Research", skills: ["survey"] }] }));
     fs.writeFileSync(path.join(root, "secret.txt"), "not a skill\n");
     const git = (...args: string[]) => execFileSync("git", ["-C", checkout, "-c", "user.name=t", "-c", "user.email=t@t", ...args], { stdio: "ignore" });
@@ -1022,7 +1025,7 @@ describe("the server", () => {
   });
 
   it("serves a public page for a service with none of its own, and links the dashboard to it", async () => {
-    const { w, poller } = world(loadSkills(skillsDir({ "a-mcp": ["one"], "b-mcp": ["three", "gone"] })));
+    const { w, poller } = world(loadSkills(skillsDir({ used: { "a-mcp": ["one"], "b-mcp": ["three", "gone"] } })));
     w.tools["http://b/mcp"] = { names: ["three", "four"], version: "0.15.1" };
     await poller.poll();
     const server = await serveHttp(poller, { host: "127.0.0.1", port: 0, stateDir: "/nonexistent", access: NO_TEAM });
@@ -1040,7 +1043,7 @@ describe("the server", () => {
       for (const shown of ["A third-party server", "version 0.15.1", `<a href="https://github.com/up/b">its project</a>`,
         `Runs <a href="https://github.com/me/b/tree/lan">me/b lan</a> <span class="s">(its commit can't be read from the server: the comparisons are of the branch's tip)</span>, a fork of <a href="https://github.com/up/b">up/b</a>.`,
         "v2.0.0</a> <span class=\"s\">(", ": 3 commits ahead, 40 behind.", `<a href="https://github.com/up/b/compare/main...me:b:lan">3 commits ahead, 300 behind</a>`,
-        "<code>three</code></td><td><span title=\"core: the skills call it through their own portal\">core</span>", "<code>four</code></td><td></td>", "core, not listed",
+        "<code>three</code></td><td><span title=\"called by the skills\">✓</span>", "<code>four</code></td><td></td>", "used, not listed",
         "b-mcp no longer lists gone, which the skills call."]) expect(page).toContain(shown);
 
       expect(page).toContain(`<link rel="icon" href="/favicon.svg" type="image/svg+xml">`);
@@ -1235,13 +1238,13 @@ describe("the server", () => {
 
 describe("skills auto-sync", () => {
   const OWN = ["status", "findings", "list_skills", "get_skill"];
-  /** A suite that follows the skills' tags: a-mcp's `one` in the skills' portal, `two` in the other. */
-  const suiteWith = (skills: object = { repo: "me/skills", auto_sync: true }, home: string[] = ["one"]) => parseConfig({
+  /** A suite that follows the skills' tags: a-mcp's `one` in the skills' portal, `ext` (by default `two`) in the other. */
+  const suiteWith = (skills: object = { repo: "me/skills", auto_sync: true }, ext: string[] = ["two"]) => parseConfig({
     suite: "test",
     services: [{ name: "a-mcp", health: "http://a/health", mcp: "http://a/mcp", repo: "me/a-mcp" }],
     portals: {
-      authoring: { skills: true, groups: { core: { "a-mcp": home, "test-ops-mcp": OWN } } },
-      ...(home.includes("two") ? {} : { ext: { groups: { more: { "a-mcp": ["two"] } } } }),
+      authoring: { skills: true, groups: { core: { "a-mcp": ["one"], "test-ops-mcp": OWN } } },
+      ...(ext.length ? { ext: { groups: { more: { "a-mcp": ext } } } } : {}),
     },
     skills, guidance: [],
   });
@@ -1252,7 +1255,7 @@ describe("skills auto-sync", () => {
     const dir = path.join(root, "me-skills-0123abc");
     fs.mkdirSync(path.join(dir, "survey"), { recursive: true });
     fs.writeFileSync(path.join(dir, "survey/SKILL.md"), `---\nname: survey\ndescription: Survey a topic. Use when.\n---\n\nCall ${Object.values(tools).flat().map((t) => `\`${t}\``).join(", ")}.\n`);
-    fs.writeFileSync(path.join(dir, "tools-used.json"), JSON.stringify(tools));
+    fs.writeFileSync(path.join(dir, "tools-used.json"), JSON.stringify({ used: tools }));
     fs.writeFileSync(path.join(dir, "README.md"), "Not copied.\n");
     if (escape) {
       fs.writeFileSync(path.join(root, "secret.txt"), "not a skill\n");
@@ -1331,8 +1334,8 @@ describe("skills auto-sync", () => {
     expect(skillsPage(s, "test", { now: Date.parse(s.polled_at) })).toMatch(/Auto-synced from GitHub tags: moved from v0.5.0 to v0.5.1 <span[^>]*>just now<\/span>\./);
   });
 
-  it("holds back a tag whose tools the skills' portal leaves out, until something changes", async () => {
-    const { w, poller, store, fetched, trees, live, leftovers } = started();
+  it("holds back a tag that calls a tool no portal's list has, until something changes", async () => {
+    const { w, poller, store, fetched, trees, live, leftovers } = started(suiteWith(undefined, []));
     await poller.poll();
     trees["v0.6.0"] = tree({ "a-mcp": ["one", "two"] });
     tagged(w, { "v0.5.0": "c050", "v0.5.1": "c051", "v0.6.0": "c060" });
@@ -1343,8 +1346,8 @@ describe("skills auto-sync", () => {
     expect(leftovers()).toEqual([]);
     expect(live.tags()).not.toContain("v0.6.0");
     const held = s.findings.find((f) => f.id === "skills:sync-blocked")!;
-    expect(held).toMatchObject({ severity: "drift", fix: "test-ops-mcp (portals.authoring)" });
-    expect(held.summary).toBe("Auto-sync is holding v0.6.0 back, still serving v0.5.1: the authoring portal's list leaves out a-mcp's two.");
+    expect(held).toMatchObject({ severity: "drift", fix: "test-ops-mcp (portals)" });
+    expect(held.summary).toBe("Auto-sync is holding v0.6.0 back, still serving v0.5.1: no portal's list has a-mcp's two.");
     expect(skillsPage(s, "test")).toContain("v0.6.0 held back");
 
     // The hourly check finds the same commit, and nothing the checks rest on has changed: no download.
@@ -1357,8 +1360,8 @@ describe("skills auto-sync", () => {
     expect(fetched).toHaveLength(3);
     expect(poller.skills?.version.ref).toBe("v0.5.1");
 
-    // A deploy that adds the tool to the portal's list: the next poll takes the tag, without a hand.
-    const { w: w2, poller: next } = world(loadActiveSkills("/nonexistent", live.dir), undefined, suiteWith(undefined, ["one", "two"]), undefined, { liveSkills: live, store });
+    // A deploy that adds the tool to a portal's list (any portal): the next poll takes the tag, without a hand.
+    const { w: w2, poller: next } = world(loadActiveSkills("/nonexistent", live.dir), undefined, suiteWith(), undefined, { liveSkills: live, store });
     tagged(w2, { "v0.5.0": "c050", "v0.5.1": "c051", "v0.6.0": "c060" });
     expect(next.skills?.version.ref).toBe("v0.5.1");
     s = await next.poll();
@@ -1535,12 +1538,12 @@ describe("skills auto-sync", () => {
     const linked = tree();
     fs.renameSync(path.join(linked, "survey"), path.join(path.dirname(linked), "survey-elsewhere"));
     fs.symlinkSync("../survey-elsewhere", path.join(linked, "survey"));
-    const shapes: [string, unknown][] = [["v0.5.2", []], ["v0.5.3", {}], ["v0.5.4", { "a-mcp": "one" }], ["v0.5.5", { core: { "a-mcp": ["one"] }, mentioned: ["x"] }]];
+    const shapes: [string, unknown][] = [["v0.5.2", []], ["v0.5.3", {}], ["v0.5.4", { used: { "a-mcp": "one" } }], ["v0.5.5", { used: { "a-mcp": ["one"] }, mentioned: ["x"] }]];
     const cases: [string, string, RegExp][] = [["v0.5.6", linked, /links to a folder; a skill must be a folder of its own/]];
     for (const [tag, shape] of shapes) {
       const dir = tree();
       fs.writeFileSync(path.join(dir, "tools-used.json"), JSON.stringify(shape));
-      cases.unshift([tag, dir, /tools-used\.json (must be|names no service|core\.a-mcp must list|mentioned must be)/]);
+      cases.unshift([tag, dir, /tools-used\.json (must be|has no used section|used\.a-mcp must list|mentioned must be)/]);
     }
     const all: Record<string, string> = { "v0.5.0": "c050", "v0.5.1": "c051" };
     for (const [tag, dir, why] of cases.sort(([a], [b]) => a.localeCompare(b))) {
@@ -1596,7 +1599,7 @@ describe("skills auto-sync", () => {
   });
 });
 
-describe("extended tools (called through another portal)", () => {
+describe("tools the skills use, and the portals the suite config puts them in", () => {
   const OWN = ["status", "findings", "list_skills", "get_skill"];
   /** a-mcp's `one` in the skills' portal, `two` in ext, and `three` (when given) wherever `threeIn` says. */
   const suite = (threeIn?: "ext") => parseConfig({
@@ -1626,10 +1629,9 @@ describe("extended tools (called through another portal)", () => {
   };
   const skillish = (s: { findings: { id: string }[] }) => ids(s).filter((id) => /^(skills|portal-list|tools):/.test(id));
 
-  it("an extended tool in another portal: no finding, passes the gate, and the skill says which portal", async () => {
-    const set = skills({ core: { "a-mcp": ["one"] }, extended: { "a-mcp": ["two"] } });
-    expect(set.toolsExtended).toEqual({ "a-mcp": ["two"] });
-    expect(set.toolsUsed).toEqual({ "a-mcp": ["one"] });
+  it("a used tool in either portal: no finding, passes the gate, and the skill says which other portal it needs", async () => {
+    const set = skills({ used: { "a-mcp": ["one", "two"] } });
+    expect(set.toolsUsed).toEqual({ "a-mcp": ["one", "two"] });
     const { poller, s } = await polled(set);
     expect(skillish(s)).toEqual([]);
     expect(gateProblems(suite(), s.services, set)).toEqual([]);
@@ -1644,20 +1646,27 @@ describe("extended tools (called through another portal)", () => {
     const listed = JSON.parse((await client.callTool({ name: "list_skills", arguments: {} }) as { content: { text: string }[] }).content[0].text);
     await client.close();
     expect(listed.skills.map((k: { name: string; extra_portals?: string[] }) => [k.name, k.extra_portals])).toEqual([["gather", ["ext"]], ["plain", undefined]]);
-    // The tools page marks it as one the skills call.
-    const tools = toolsPage(s, "test", suite().portals, toolSectionMap(set));
-    expect(tools).toContain('<code>one</code></td><td><span title="core: the skills call it through their own portal">core</span>');
-    expect(tools).toContain('<code>two</code></td><td><span title="extended: the skills call it through another portal, added beside theirs">extended</span>');
   });
 
-  it("an extended tool no portal has: a finding and a held-back tag, until a portal's list has it", async () => {
-    const set = skills({ core: { "a-mcp": ["one"] }, extended: { "a-mcp": ["three"] } }, ["one", "three"]);
-    const { s } = await polled(set, suite(), ["one", "two", "three"]);
-    expect(s.findings.find((f) => f.id === "portal-list:skill-ext:a-mcp:three")).toMatchObject({
-      severity: "drift", fix: "test-ops-mcp (portals); or me/skills, if the skills shouldn't need it",
-      summary: "The extended skills call a-mcp's three, which no portal's list has, so no session can reach it.",
+  it("the portal a skill needs follows the suite config: a tool moved between portals needs no new skills tag", async () => {
+    const set = skills({ used: { "a-mcp": ["one", "two"] } });
+    const moved = parseConfig({
+      suite: "test", services: [{ name: "a-mcp", health: "http://a/health", mcp: "http://a/mcp", repo: "me/a-mcp" }], skills: { repo: "me/skills", ref: "v1.0.0" }, guidance: [],
+      portals: { authoring: { skills: true, groups: { core: { "a-mcp": ["one", "two"], "test-ops-mcp": OWN } } }, ext: { groups: { more: { "a-mcp": ["three"] } } } },
     });
-    expect(ids(s)).not.toContain("portal-list:skill:a-mcp:three");
+    const { s } = await polled(set, moved, ["one", "two", "three"]);
+    expect(skillish(s)).toEqual([]);
+    expect(s.skills?.list.every((k) => !k.extra_portals)).toBe(true);
+  });
+
+  it("a used tool no portal has: a finding and a held-back tag, until a portal's list has it", async () => {
+    const set = skills({ used: { "a-mcp": ["one", "three"] } }, ["one", "three"]);
+    const { s } = await polled(set, suite(), ["one", "two", "three"]);
+    expect(s.findings.find((f) => f.id === "portal-list:skill:a-mcp:three")).toMatchObject({
+      severity: "drift", fix: "test-ops-mcp (portals); or me/skills, if the skills shouldn't need it",
+      summary: "The skills call a-mcp's three, which no portal's list has, so no session can reach it.",
+    });
+    expect(ids(s).filter((id) => id.startsWith("portal-list:skill"))).toEqual(["portal-list:skill:a-mcp:three"]);
     expect(gateProblems(suite(), s.services, set)).toEqual([{ reason: "no portal's list has a-mcp's three", fix: "test-ops-mcp (portals)" }]);
     // Added to ext, not the skills' portal: the gate looks again (its basis moved), and passes.
     expect(gateBasis(suite("ext"), s.services)).not.toBe(gateBasis(suite(), s.services));
@@ -1665,57 +1674,65 @@ describe("extended tools (called through another portal)", () => {
     expect(skillish((await polled(set, suite("ext"), ["one", "two", "three"])).s)).toEqual([]);
   });
 
-  it("an extended tool its service drops is a broken skill, and holds a tag back", async () => {
-    const set = skills({ core: { "a-mcp": ["one"] }, extended: { "a-mcp": ["two", "nine"] } }, ["one", "two", "nine"]);
+  it("a used tool its service drops is a broken skill, and holds a tag back", async () => {
+    const set = skills({ used: { "a-mcp": ["one", "two", "nine"] } }, ["one", "two", "nine"]);
     const { s } = await polled(set);
     expect(s.findings.find((f) => f.id === "skills:missing:a-mcp:nine")).toMatchObject({ severity: "fail", summary: "a-mcp no longer lists nine, which the skills call." });
     expect(s.skills?.list.find((k) => k.name === "gather")?.missing).toEqual(["a-mcp nine"]);
     expect(gateProblems(suite(), s.services, set).map((p) => p.reason)).toContain("a-mcp doesn't list nine");
-    const unknown = skills({ core: { "a-mcp": ["one"] }, extended: { "z-mcp": ["zed"] } }, ["one", "zed"]);
+    const unknown = skills({ used: { "a-mcp": ["one"], "z-mcp": ["zed"] } }, ["one", "zed"]);
     expect(ids((await polled(unknown)).s)).toContain("skills:service:z-mcp");
-    expect(gateProblems(suite(), s.services, unknown).map((p) => p.reason)).toContain("its extended skills call tools on z-mcp, which isn't a service in the test suite");
+    expect(gateProblems(suite(), s.services, unknown).map((p) => p.reason)).toContain("it calls tools on z-mcp, which isn't a service in the test suite");
   });
 
-  it("an extended tool a skill names is watched, not unwatched", async () => {
-    expect(ids((await polled(skills({ core: { "a-mcp": ["one"] }, extended: { "a-mcp": ["two"] } }))).s)).not.toContain("skills:unwatched:a-mcp:two");
+  it("a used tool a skill names is watched, not unwatched", async () => {
+    expect(ids((await polled(skills({ used: { "a-mcp": ["one", "two"] } }))).s)).not.toContain("skills:unwatched:a-mcp:two");
     // Without it, the same skill's `two` is a tool nothing watches.
-    expect(ids((await polled(skills({ core: { "a-mcp": ["one"] } }))).s)).toContain("skills:unwatched:a-mcp:two");
+    expect(ids((await polled(skills({ used: { "a-mcp": ["one"] } }))).s)).toContain("skills:unwatched:a-mcp:two");
   });
 
-  it("the tools and service pages say each tool's section: core, extended, or mentioned", async () => {
-    const set = skills({ core: { "a-mcp": ["one"] }, extended: { "a-mcp": ["two"] }, mentioned: { "a-mcp": ["three"] } }, ["one", "two", "three"]);
-    const { s } = await polled(set, suite("ext"), ["one", "two", "three"]);
-    const cell = (tool: string, section: string) => `<code>${tool}</code></td><td><span title="${section}:`;
-    const tools = toolsPage(s, "test", suite("ext").portals, toolSectionMap(set));
-    for (const [tool, section] of [["one", "core"], ["two", "extended"], ["three", "mentioned"]]) expect(tools).toContain(cell(tool, section));
-    let page = servicePage(s, "a-mcp", toolSectionMap(set)["a-mcp"])!;
-    for (const [tool, section] of [["one", "core"], ["two", "extended"], ["three", "mentioned"]]) expect(page).toContain(cell(tool, section));
-    // Gone from the service: a called tool is broken, a mentioned one only out of date.
+  it("the tools page says ✓ or mentioned; the service page adds each tool's portal", async () => {
+    const set = skills({ used: { "a-mcp": ["one", "two"] }, mentioned: { "a-mcp": ["three"] } }, ["one", "two", "three"]);
+    const { s } = await polled(set, suite("ext"), ["one", "two", "three", "four"]);
+    const used = `<span title="called by the skills">✓</span>`;
+    const mentioned = `<span title="named in the skills' text, not called">mentioned</span>`;
+    const tools = toolsPage(s, "test", suite("ext").portals, toolUsageMap(set));
+    for (const [tool, cell] of [["one", used], ["two", used], ["three", mentioned]]) expect(tools).toContain(`<code>${tool}</code></td><td>${cell}</td>`);
+    expect(tools).toContain(`<code>four</code></td><td></td>`);
+    expect(tools).not.toMatch(/>(core|extended)<\/span>/);
+    let page = servicePage(s, "a-mcp", toolUsageMap(set)["a-mcp"], Date.now(), false, suite("ext").portals)!;
+    expect(page).toContain(`<th>Tool</th><th title="the portal the suite config puts it in">Portal</th><th title="whether the skills call or mention this tool">Skills</th>`);
+    const portal = (name: string, group: string) => `<td><a href="/tools#${group}" title="${group}">${name}</a></td>`;
+    for (const [tool, where, cell] of [["one", portal("authoring", "core"), used], ["two", portal("ext", "more"), used], ["three", portal("ext", "more"), mentioned], ["four", "<td></td>", ""]]) {
+      expect(page).toContain(`<code>${tool}</code></td>${where}<td>${cell}</td>`);
+    }
+    // Without portals, no Portal column.
+    expect(servicePage(s, "a-mcp", toolUsageMap(set)["a-mcp"])).not.toContain(">Portal</th>");
+    // Gone from the service: a called tool is broken, a mentioned one only out of date; a list that still has it says where.
     const { s: after } = await polled(set, suite("ext"), ["one"]);
-    page = servicePage(after, "a-mcp", toolSectionMap(set)["a-mcp"])!;
-    expect(page).toContain(pillHtml("down", "extended, not listed"));
-    expect(page).toContain(pillHtml("stale", "mentioned, not listed"));
+    page = servicePage(after, "a-mcp", toolUsageMap(set)["a-mcp"], Date.now(), false, suite("ext").portals)!;
+    expect(page).toContain(`<code>two</code></td>${portal("ext", "more")}<td>${pillHtml("down", "used, not listed")}</td>`);
+    expect(page).toContain(`<code>three</code></td>${portal("ext", "more")}<td>${pillHtml("stale", "mentioned, not listed")}</td>`);
   });
 
-  it("without extended, nothing changes; and the file's sections are checked", async () => {
-    const set = skills({ core: { "a-mcp": ["one"] } }, ["one"]);
-    expect(set.toolsExtended).toBeUndefined();
-    expect(skills({ core: { "a-mcp": ["one"] }, extended: {} }, ["one"]).toolsExtended).toBeUndefined();
-    const { s } = await polled(set);
-    expect(s.skills?.tools_checked).toBe(1);
-    expect(s.skills?.list.every((k) => !k.extra_portals)).toBe(true);
-    const sections = { core: { "a-mcp": ["one"] }, extended: { "a-mcp": ["two"] }, mentioned: { "a-mcp": ["three"] } };
-    expect(toolsUsedError(sections)).toBeUndefined();
-    expect(toolsUsedError({ "a-mcp": ["one"], named_only: { "a-mcp": ["three"] } })).toBeUndefined(); // tags up to v0.5.1
-    expect(toolsUsedError({ core: {} })).toBe("names no service in core");
-    expect(toolsUsedError({ extended: { "a-mcp": ["two"] } })).toBe("names no service in core");
-    expect(toolsUsedError({ core: { "a-mcp": ["one"] }, extended: ["two"] })).toBe("extended must be { service: [tool, ...] }");
-    expect(toolsUsedError({ core: { "a-mcp": ["one"] }, extended: { "a-mcp": "two" } })).toBe("extended.a-mcp must list tool names");
-    expect(toolsUsedError({ core: { "a-mcp": ["one"] }, extended: { "a-mcp": ["one"] } })).toBe("has a-mcp's one twice (core and extended)");
-    expect(toolsUsedError({ ...sections, mentioned: { "a-mcp": ["two"] } })).toBe("has a-mcp's two twice (extended and mentioned)");
-    // Not a mix of the two shapes.
-    expect(toolsUsedError({ ...sections, named_only: { "a-mcp": ["four"] } })).toBe('has "named_only" beside core: its sections are core, extended, and mentioned');
-    expect(toolsUsedError({ ...sections, "b-mcp": ["four"] })).toBe('has "b-mcp" beside core: its sections are core, extended, and mentioned');
-    expect(toolsUsedError({ "a-mcp": ["one"], mentioned: { "a-mcp": ["three"] } })).toBe("has mentioned but no core: its sections are core, extended, and mentioned");
+  it("checks the file's shape", () => {
+    const file = { used: { "a-mcp": ["one", "two"] }, mentioned: { "a-mcp": ["three"] } };
+    expect(toolsUsedError(file)).toBeUndefined();
+    expect(toolsUsedError({ used: { "a-mcp": ["one"] } })).toBeUndefined();
+    expect(toolsUsedError([])).toMatch(/^must be/);
+    // A file in an old shape reads as no list, not an empty one that every check would pass.
+    expect(toolSections({ core: { "a-mcp": ["one"] } })).toBeUndefined();
+    expect(skills({ core: { "a-mcp": ["one"] } }).toolsUsed).toBeUndefined();
+    expect(toolsUsedError({ mentioned: { "a-mcp": ["three"] } })).toBe("has no used section");
+    expect(toolsUsedError({ used: {} })).toBe("names no service in used");
+    expect(toolsUsedError({ used: ["one"] })).toBe("used must be { service: [tool, ...] }");
+    expect(toolsUsedError({ used: { "a-mcp": "one" } })).toBe("used.a-mcp must list tool names");
+    expect(toolsUsedError({ used: { "a-mcp": ["one", "one"] } })).toBe("has a-mcp's one twice (in used)");
+    expect(toolsUsedError({ ...file, mentioned: { "a-mcp": ["two"] } })).toBe("has a-mcp's two twice (used and mentioned)");
+    // The shapes before used and mentioned are refused.
+    expect(toolsUsedError({ core: { "a-mcp": ["one"] } })).toBe('has "core": its sections are used and mentioned');
+    expect(toolsUsedError({ ...file, extended: { "b-mcp": ["four"] } })).toBe('has "extended": its sections are used and mentioned');
+    expect(toolsUsedError({ "a-mcp": ["one"], named_only: { "a-mcp": ["three"] } })).toBe('has "a-mcp": its sections are used and mentioned');
   });
+
 });
