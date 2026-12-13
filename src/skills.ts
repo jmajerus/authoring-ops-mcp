@@ -15,6 +15,9 @@ export interface Skill {
   /** What SKILL.md itself puts in backticks, without the references every skill carries. */
   own: string[];
 }
+/** One group of skills, as skill-groups.json orders them: its name, a line on what it's for, and its skills. */
+export interface SkillGroup { name: string; about?: string; skills: string[] }
+
 export interface SkillSet {
   dir: string;
   version: SkillsVersion;
@@ -26,6 +29,8 @@ export interface SkillSet {
   toolsNamed?: Record<string, string[]>;
   /** Every `name` or `name_like_this` the skills' Markdown puts in backticks: tool names among field names. */
   mentioned: string[];
+  /** skill-groups.json: the skills in groups, in the order they're shown. Undefined at a ref with none. */
+  groups?: SkillGroup[];
 }
 
 export class SkillError extends Error {}
@@ -71,7 +76,21 @@ export function loadSkills(dir: string): SkillSet | undefined {
     const named = raw.named_only;
     if (typeof named === "object" && named !== null && !Array.isArray(named)) toolsNamed = byService(named as Record<string, unknown>);
   } catch { /* A ref from before the file existed: the drift check says so instead of passing. */ }
-  return { dir, version, skills, ...(toolsUsed ? { toolsUsed } : {}), ...(toolsNamed ? { toolsNamed } : {}), mentioned: [...mentioned].sort() };
+  const groups = readGroups(dir);
+  return { dir, version, skills, ...(toolsUsed ? { toolsUsed } : {}), ...(toolsNamed ? { toolsNamed } : {}), mentioned: [...mentioned].sort(), ...(groups ? { groups } : {}) };
+}
+
+/** skill-groups.json ({ "groups": [{ "name", "about", "skills": [...] }] }), keeping only well-formed groups. */
+function readGroups(dir: string): SkillGroup[] | undefined {
+  let raw: unknown;
+  try { raw = JSON.parse(fs.readFileSync(path.join(dir, "skill-groups.json"), "utf8")); } catch { return undefined; }
+  const list = typeof raw === "object" && raw !== null && Array.isArray((raw as { groups?: unknown }).groups) ? (raw as { groups: unknown[] }).groups : [];
+  return list.flatMap((g) => {
+    if (typeof g !== "object" || g === null) return [];
+    const { name, about, skills } = g as Record<string, unknown>;
+    if (typeof name !== "string" || !name.trim() || !Array.isArray(skills)) return [];
+    return [{ name: name.trim(), ...(typeof about === "string" && about.trim() ? { about: about.trim() } : {}), skills: skills.filter((k): k is string => typeof k === "string") }];
+  });
 }
 
 /** One file of a skill. Only files the listing names can be read, so a path can't leave the skill's folder. */

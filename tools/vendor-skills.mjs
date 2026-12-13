@@ -52,6 +52,9 @@ export function vendorSkills({ ref, worktree = false, from, out = path.join(root
     const used = path.join(source, "tools-used.json");
     const toolsUsed = fs.existsSync(used);
     if (toolsUsed) copyFile(tree, used, path.join(out, "tools-used.json"));
+    // The order the skills are shown in, by group: skill-groups.json, at a ref that has one.
+    const groups = path.join(source, "skill-groups.json");
+    if (fs.existsSync(groups)) copyFile(tree, groups, path.join(out, "skill-groups.json"));
     fs.writeFileSync(path.join(out, "version.json"), `${JSON.stringify({ ...version, at: new Date().toISOString() }, null, 2)}\n`);
     return { ...version, skills, tools_used: toolsUsed };
   } catch (error) {

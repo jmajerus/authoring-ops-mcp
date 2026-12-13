@@ -149,7 +149,7 @@ export function findFindings(
     }
   }
 
-  if (skills) found.push(...skillFindings(config, services, skills));
+  if (skills) found.push(...skillFindings(config, services, skills), ...skillGroupFindings(skills));
   if (config.portals) found.push(...toolListFindings(config, config.portals, services, skills), ...portalTextFindings(config, services));
   if (config.portals && portals) found.push(...portalFindings(config, config.portals, services, portals));
 
@@ -336,6 +336,28 @@ function portalFindings(config: SuiteConfig, portals: PortalConfig[], services: 
 /** How many tools each group of a portal names, for the status and the pages. */
 export const toolGroupCounts = (groups: Record<string, Record<string, string[]>>): Record<string, number> =>
   Object.fromEntries(Object.entries(groups).map(([group, byService]) => [group, Object.values(byService).flat().length]));
+
+/**
+ * Is every skill in exactly one group of skill-groups.json, and every skill a group names in this release? A skill
+ * in none is listed apart from the rest; one in two is shown in the first. Nothing to check at a ref with no groups.
+ */
+function skillGroupFindings(skills: SkillSet): Candidate[] {
+  if (!skills.groups) return [];
+  const repo = skills.version.repo ?? "the skills repository";
+  const found: Candidate[] = [];
+  const names = skills.skills.map((k) => k.name);
+  for (const name of names) {
+    const in_ = skills.groups.filter((g) => g.skills.includes(name)).map((g) => g.name);
+    if (!in_.length) found.push({ id: `skills:ungrouped:${name}`, severity: "drift", fix: repo, summary: `The skill ${name} is in no group of skill-groups.json, so it's listed apart from the others.` });
+    else if (in_.length > 1) found.push({ id: `skills:grouped-twice:${name}`, severity: "drift", fix: repo, summary: `The skill ${name} is in ${in_.length} groups of skill-groups.json (${in_.join(", ")}): it's shown in the first.` });
+  }
+  for (const g of skills.groups) {
+    for (const name of g.skills.filter((k) => !names.includes(k))) {
+      found.push({ id: `skills:group-unknown:${name}`, severity: "drift", fix: repo, summary: `skill-groups.json puts ${name} in ${g.name}, but the skills at ${skills.version.ref} have no ${name}.` });
+    }
+  }
+  return found;
+}
 
 /**
  * Do the services still list the tools the skills call? A renamed or dropped tool otherwise shows only when a

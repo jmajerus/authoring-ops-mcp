@@ -150,6 +150,12 @@ every service lists, so a renamed or retired tool shows up as a finding before a
 they say is the owner's to use: those are watched for renames too (drift, since only the text goes wrong), but no
 skill needs them, so the skills' portal needn't have them.
 
+The copy also includes `skill-groups.json`, when the ref has one: the skills in named groups (`{ "groups": [{
+"name": "Writing", "about": "...", "skills": ["portal-article", ...] }] }`), in the order they're shown. The skills
+page and `list_skills` follow it, group by group; a group with none of its skills in the release isn't shown. A
+skill in no group (shown last, apart), in two, or a group naming a skill the release lacks is a finding for the
+skills repository.
+
 ## What it serves
 
 | Path | Who | What |

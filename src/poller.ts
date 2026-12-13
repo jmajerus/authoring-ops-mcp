@@ -28,7 +28,7 @@ export interface Snapshot {
   portals_read?: { ok: boolean; checked_at: string };
   /** Gatus's address, for the LAN pages' link to response times and alerts. */
   uptime?: string;
-  skills?: { version: SkillsVersion; names: string[]; tools_checked: number; list: SkillRow[] };
+  skills?: { version: SkillsVersion; names: string[]; tools_checked: number; list: SkillRow[]; groups?: { name: string; about?: string }[] };
   findings: Finding[];
 }
 
@@ -36,7 +36,7 @@ export interface Snapshot {
 export interface PortalRow { name: string; hostname?: string; skills: boolean; groups: Record<string, number>; found?: boolean }
 
 /** One skill, for the pages: what it does, the services whose tools it calls, and any of those tools now gone. */
-export interface SkillRow { name: string; summary: string; services: string[]; missing: string[] }
+export interface SkillRow { name: string; summary: string; services: string[]; missing: string[]; group?: string }
 
 /**
  * Which services each skill works through: those its description names ("… MCP servers (holdings, corpus)"),
@@ -55,8 +55,21 @@ export function skillRows(skills: SkillSet, services: ServiceState[]): SkillRow[
       const listing = services.find((s) => s.name === service)?.tools;
       return listing?.ok ? tools.filter((t) => skill.mentioned.includes(t) && !listing.names.includes(t)).map((t) => `${service} ${t}`) : [];
     });
-    return { name: skill.name, summary: skillSummary(skill.description), services: described.length ? described : called, missing };
-  });
+    const group = skills.groups?.find((g) => g.skills.includes(skill.name))?.name;
+    return { name: skill.name, summary: skillSummary(skill.description), services: described.length ? described : called, missing, ...(group ? { group } : {}) };
+  }).sort((a, b) => rank(skills, a.name) - rank(skills, b.name));
+}
+
+/** Where a skill comes in skill-groups.json: by group, then as its group lists it; a skill in none comes last, in
+ *  the order it was read (by name). */
+function rank(skills: SkillSet, name: string): number {
+  let at = 0;
+  for (const g of skills.groups ?? []) {
+    const i = g.skills.indexOf(name);
+    if (i >= 0) return at + i;
+    at += g.skills.length;
+  }
+  return at + skills.skills.findIndex((k) => k.name === name) + 1;
 }
 
 /**
@@ -205,6 +218,7 @@ export class Poller {
         version: this.skills.version, names: this.skills.skills.map((s) => s.name),
         tools_checked: Object.values(this.skills.toolsUsed ?? {}).flat().length,
         list: skillRows(this.skills, services),
+        ...(this.skills.groups ? { groups: this.skills.groups.map(({ name, about }) => ({ name, ...(about ? { about } : {}) })) } : {}),
       } } : {}),
       findings,
     };

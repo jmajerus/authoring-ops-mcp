@@ -166,8 +166,11 @@ function subscribersTable(s: Snapshot, now: number, admin: boolean, heading: "h1
 
 /** Whether every tool the skills call is still listed: for the skills page and its card on the overview. */
 function skillsState(s: Snapshot): string {
-  const drift = s.findings.filter((f) => f.id.startsWith("skills:"));
-  return drift.some((f) => f.severity === "fail") ? pill("down", "a tool is gone") : drift.length ? pill("stale", "tool list out of step") : pill("up", "every tool they call is listed");
+  const grouping = (id: string) => /^skills:(ungrouped|grouped-twice|group-unknown):/.test(id);
+  const drift = s.findings.filter((f) => f.id.startsWith("skills:") && !grouping(f.id));
+  const groups = s.findings.filter((f) => grouping(f.id));
+  return drift.some((f) => f.severity === "fail") ? pill("down", "a tool is gone") : drift.length ? pill("stale", "tool list out of step")
+    : groups.length ? pill("stale", "groups out of step") : pill("up", "every tool they call is listed");
 }
 
 function skillsSection(s: Snapshot, heading: "h1" | "h2" = "h2"): string {
@@ -181,13 +184,26 @@ function skillsSection(s: Snapshot, heading: "h1" | "h2" = "h2"): string {
     const href = v?.public ?? (v ? servicePath(name) : undefined);
     return href ? `<a href="${esc(href)}">${esc(name.replace(/-mcp$/, ""))}</a>` : esc(name.replace(/-mcp$/, ""));
   };
-  const rows = list.map((k) => `<tr><td>${at ? link(`${at}/${encodeURIComponent(k.name)}`, k.name) : esc(k.name)}</td><td class="w">${esc(k.summary)}</td>
+  const rows = (skills: typeof list) => skills.map((k) => `<tr><td>${at ? link(`${at}/${encodeURIComponent(k.name)}`, k.name) : esc(k.name)}</td><td class="w">${esc(k.summary)}</td>
 <td class="w">${k.services.map(service).join(", ")}</td><td>${k.missing.length ? pill("down", `${k.missing.length} gone`) : pill("up", "ok")}</td></tr>`).join("\n");
+  const table = (skills: typeof list) => `<div class="wrap"><table><thead><tr><th>Skill</th><th>What it does</th><th>Calls</th><th></th></tr></thead><tbody>${rows(skills)}</tbody></table></div>`;
   const services = new Set(list.flatMap((k) => k.services)).size;
+  // In groups, in skill-groups.json's order, when the release has one: a group with none of its skills here is left
+  // out, and a skill in no group comes last, under its own heading.
+  const sub = heading === "h1" ? "h2" : "h3";
+  const groups = s.skills.groups?.map((g) => ({ ...g, skills: list.filter((k) => k.group === g.name) })).filter((g) => g.skills.length);
+  const loose = list.filter((k) => !k.group);
+  const body = groups
+    ? [...groups.map((g) => `<${sub} id="${esc(anchor(g.name))}">${esc(g.name)} <span class="s">${g.skills.length}</span></${sub}>
+${g.about ? `<p class="s">${esc(g.about)}</p>\n` : ""}${table(g.skills)}`), ...(loose.length ? [`<${sub}>In no group <span class="s">${loose.length}</span></${sub}>\n${table(loose)}`] : [])].join("\n")
+    : table(list);
   return `<${heading}>Skills <span class="s">${esc(versionLabel(version))}</span></${heading}>
-<p>${state} <span class="s">${list.length} skill${list.length === 1 ? "" : "s"}, calling ${s.skills.tools_checked} tools across ${services} service${services === 1 ? "" : "s"}. Installed in a client, or read from this server's <code>list_skills</code> and <code>get_skill</code>.</span></p>
-<div class="wrap"><table><thead><tr><th>Skill</th><th>What it does</th><th>Calls</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`;
+<p>${state} <span class="s">${list.length} skill${list.length === 1 ? "" : "s"}${groups ? ` in ${groups.length} group${groups.length === 1 ? "" : "s"}` : ""}, calling ${s.skills.tools_checked} tools across ${services} service${services === 1 ? "" : "s"}. Installed in a client, or read from this server's <code>list_skills</code> and <code>get_skill</code>.</span></p>
+${body}`;
 }
+
+/** "Research aids" → "research-aids", for a heading's id. */
+const anchor = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 
 /** The admin page's own section: where the fixes are made, and polling now. */
 function adminSection(s: Snapshot, worklist: string | undefined): string {

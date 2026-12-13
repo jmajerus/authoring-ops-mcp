@@ -5,11 +5,12 @@ import os from "node:os";
 import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { describe, expect, it } from "vitest";
 import { gatusKey, parseConfig } from "../src/config.js";
 import { ago, dashboardPage, servicePage, skillsPage, subscribersPage, toolsPage } from "../src/dashboard.js";
 import { VERSION } from "../src/version.js";
-import { instructions, ownDescriptions, statusOf } from "../src/mcp.js";
+import { createServer, instructions, ownDescriptions, statusOf } from "../src/mcp.js";
 import { mentionedTools } from "../src/findings.js";
 import { gatusConfig } from "../src/uptime.js";
 import { Poller } from "../src/poller.js";
@@ -111,7 +112,8 @@ describe("config", () => {
     expect(shipped.services.map((s) => s.name)).toContain("zotero-mcp");
     expect(shipped.subscribers?.lag_minutes).toBe(30);
     // A working session reaches every tool the skills call (the poll checks the vendored copy; this, the one in the repo).
-    const used = JSON.parse(fs.readFileSync("skills/tools-used.json", "utf8")) as Record<string, string[]>;
+    // named_only holds tools the skills name without calling: no session needs those.
+    const { named_only: _, ...used } = JSON.parse(fs.readFileSync("skills/tools-used.json", "utf8")) as Record<string, string[]>;
     for (const [service, tools] of Object.entries(used)) expect(shipped.portals?.find((p) => p.skills)?.groups.core[service]).toEqual(expect.arrayContaining(tools));
     expect(shipped.services.find((s) => s.name === "zotero-mcp")!.fork).toMatchObject({ installed: { ssh: expect.stringMatching(/@/) }, deploy_command: expect.any(String) });
   });
@@ -373,8 +375,51 @@ describe("skills", () => {
     expect(ids(await b.poller.poll())).toEqual(["skills:no-tool-list"]);
   });
 
+  it("shows the skills in skill-groups.json's groups and order, and reports a skill in none or a group naming one that isn't there", async () => {
+    const dir = skillsDir();
+    for (const name of ["draft", "polish"]) {
+      fs.mkdirSync(path.join(dir, name));
+      fs.writeFileSync(path.join(dir, `${name}/SKILL.md`), `---\nname: ${name}\ndescription: ${name[0].toUpperCase()}${name.slice(1)} a piece. Use when.\n---\n\nCall \`one\`.\n`);
+    }
+    // polish is in no group, and Curation names a skill this release lacks; Empty has none here and isn't shown.
+    fs.writeFileSync(path.join(dir, "skill-groups.json"), JSON.stringify({ groups: [
+      { name: "Writing", about: "Drafts a whole piece.", skills: ["draft"] },
+      { name: "Research aids", skills: ["survey"] },
+      { name: "Curation", skills: ["later"] },
+      { name: 7, skills: ["draft"] },
+    ] }));
+    const skills = loadSkills(dir)!;
+    expect(skills.groups).toEqual([
+      { name: "Writing", about: "Drafts a whole piece.", skills: ["draft"] }, { name: "Research aids", skills: ["survey"] }, { name: "Curation", skills: ["later"] },
+    ]);
+    const { poller } = world(skills);
+    const s = await poller.poll();
+    expect(s.skills!.list.map((k) => [k.name, k.group])).toEqual([["draft", "Writing"], ["survey", "Research aids"], ["polish", undefined]]);
+    expect(s.findings.map((f) => [f.id, f.summary])).toEqual([
+      ["skills:ungrouped:polish", "The skill polish is in no group of skill-groups.json, so it's listed apart from the others."],
+      ["skills:group-unknown:later", "skill-groups.json puts later in Curation, but the skills at v1.0.0 have no later."],
+    ]);
+    const html = skillsPage(s, "test");
+    expect(html).toContain("3 skills in 2 groups");
+    expect(html).toContain(`<h2 id="writing">Writing <span class="s">1</span></h2>\n<p class="s">Drafts a whole piece.</p>`);
+    expect(html).toContain(`<h2 id="research-aids">Research aids <span class="s">1</span></h2>`);
+    expect(html).toContain(`<h2>In no group <span class="s">1</span></h2>`);
+    expect(html).not.toContain("Curation");
+    expect(html.indexOf("draft")).toBeLessThan(html.indexOf("survey"));
+    expect(html).toContain("groups out of step");
+
+    // list_skills: in the same order, each with its group, and the groups this release has skills in.
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: "test", version: "1" });
+    await Promise.all([createServer(poller).connect(a), client.connect(b)]);
+    const listed = JSON.parse((await client.callTool({ name: "list_skills", arguments: {} }) as { content: { text: string }[] }).content[0].text);
+    expect(listed.groups).toEqual([{ name: "Writing", about: "Drafts a whole piece." }, { name: "Research aids" }]);
+    expect(listed.skills.map((k: { name: string; group?: string }) => [k.name, k.group])).toEqual([["draft", "Writing"], ["survey", "Research aids"], ["polish", undefined]]);
+    await client.close();
+  });
+
   it("watches tools the skills name without calling (named_only) for renames, without counting them as called", async () => {
-    const skills = loadSkills(skillsDir({ "a-mcp": ["one"], named_only: { "b-mcp": ["check", "two_more"] } }));
+    const skills = loadSkills(skillsDir({ "a-mcp": ["one"], named_only: { "b-mcp": ["check", "two_more"] } }))!;
     expect(skills.toolsUsed).toEqual({ "a-mcp": ["one"] });
     expect(skills.toolsNamed).toEqual({ "b-mcp": ["check", "two_more"] });
     const { w, poller } = world(skills);
@@ -708,6 +753,7 @@ describe("vendoring the skills", () => {
     fs.writeFileSync(path.join(checkout, "shared/library.md"), "# shared\n");
     fs.symlinkSync("../shared/library.md", path.join(checkout, "survey/library.md"));
     fs.writeFileSync(path.join(checkout, "tools-used.json"), "{}");
+    fs.writeFileSync(path.join(checkout, "skill-groups.json"), JSON.stringify({ groups: [{ name: "Research", skills: ["survey"] }] }));
     fs.writeFileSync(path.join(root, "secret.txt"), "not a skill\n");
     const git = (...args: string[]) => execFileSync("git", ["-C", checkout, "-c", "user.name=t", "-c", "user.email=t@t", ...args], { stdio: "ignore" });
     git("init", "-q"); git("add", "-A"); git("commit", "-qm", "skills"); git("tag", "v1");
@@ -722,6 +768,7 @@ describe("vendoring the skills", () => {
     expect(vendorSkills({ from: r.checkout, out: r.out, suite: r.suite })).toMatchObject({ ref: "v1", skills: ["survey"], tools_used: true });
     expect(fs.lstatSync(path.join(r.out, "survey/library.md")).isFile()).toBe(true);
     expect(fs.readFileSync(path.join(r.out, "survey/library.md"), "utf8")).toBe("# shared\n");
+    expect(JSON.parse(fs.readFileSync(path.join(r.out, "skill-groups.json"), "utf8")).groups[0].name).toBe("Research");
   });
 
   it("refuses a link out of the skills, or to a folder, and leaves no copy", async () => {
