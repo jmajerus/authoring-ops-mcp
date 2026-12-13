@@ -447,28 +447,28 @@ function skillFindings(config: SuiteConfig, services: ServiceState[], skills: Sk
       });
     }
   }
-  // Tools the skills name without calling (named_only): a rename leaves their text wrong, not a run broken.
-  for (const [name, tools] of Object.entries(skills.toolsNamed ?? {})) {
+  // Tools the skills' text names but no skill calls (mentioned): a rename leaves their text wrong, not a run broken.
+  for (const [name, tools] of Object.entries(skills.toolsMentioned ?? {})) {
     const service = services.find((s) => s.name === name);
     if (!service) {
-      found.push({ id: `skills:service:${name}`, severity: "drift", fix: repo, summary: `tools-used.json's named_only names tools on ${name}, which isn't a service in the ${config.suite} suite.` });
+      found.push({ id: `skills:service:${name}`, severity: "drift", fix: repo, summary: `tools-used.json's mentioned section names tools on ${name}, which isn't a service in the ${config.suite} suite.` });
       continue;
     }
     if (!service.tools?.ok) continue;
     for (const tool of tools.filter((t) => !service.tools!.names.includes(t))) {
       found.push({
-        id: `skills:named-missing:${name}:${tool}`, severity: "drift", fix: repo,
+        id: `skills:mentioned-missing:${name}:${tool}`, severity: "drift", fix: repo,
         summary: `The skills name ${name}'s ${tool} without calling it, and ${name} no longer lists it: their text is out of date.`,
       });
     }
   }
-  // The other direction: a tool a skill names that tools-used.json leaves out, as called or as named only, is a
+  // The other direction: a tool a skill names that tools-used.json leaves out of all three sections is a
   // tool nothing watches. A name two services share is taken as covered when either lists it.
-  const covered = new Set([...Object.values(calledTools(skills)).flat(), ...Object.values(skills.toolsNamed ?? {}).flat()]);
+  const covered = new Set([...Object.values(calledTools(skills)).flat(), ...Object.values(skills.toolsMentioned ?? {}).flat()]);
   for (const service of services) {
     if (!service.tools?.ok) continue;
     for (const tool of skills.mentioned.filter((t) => service.tools!.names.includes(t) && !covered.has(t))) {
-      found.push({ id: `skills:unwatched:${service.name}:${tool}`, severity: "drift", fix: repo, summary: `The skills name ${service.name}'s ${tool}, but tools-used.json lists it neither as called nor under named_only, so a rename would go unseen.` });
+      found.push({ id: `skills:unwatched:${service.name}:${tool}`, severity: "drift", fix: repo, summary: `The skills name ${service.name}'s ${tool}, but tools-used.json has it in none of core, extended, and mentioned, so a rename would go unseen.` });
     }
   }
   return found;
