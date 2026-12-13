@@ -373,6 +373,22 @@ describe("skills", () => {
     expect(ids(await b.poller.poll())).toEqual(["skills:no-tool-list"]);
   });
 
+  it("watches tools the skills name without calling (named_only) for renames, without counting them as called", async () => {
+    const skills = loadSkills(skillsDir({ "a-mcp": ["one"], named_only: { "b-mcp": ["check", "two_more"] } }));
+    expect(skills.toolsUsed).toEqual({ "a-mcp": ["one"] });
+    expect(skills.toolsNamed).toEqual({ "b-mcp": ["check", "two_more"] });
+    const { w, poller } = world(skills);
+    w.tools["http://b/mcp"] = ["check", "three", "two_more"];
+    expect((await poller.poll()).findings).toEqual([]);
+    // Renamed: the text is out of date, which is drift, not a broken call.
+    w.tick(1);
+    w.tools["http://b/mcp"] = ["check", "three"];
+    expect((await poller.poll(true)).findings).toMatchObject([{
+      id: "skills:named-missing:b-mcp:two_more", severity: "drift", fix: "me/skills",
+      summary: "The skills name b-mcp's two_more without calling it, and b-mcp no longer lists it: their text is out of date.",
+    }]);
+  });
+
   it("sorts every tool into one portal, and reports a tool in none, one gone, and one the skills can't reach", async () => {
     const withPortals = (portals: unknown) => parseConfig({ ...JSON.parse(JSON.stringify(config)), portals });
     const one = (groups: unknown, extra: Record<string, unknown> = {}) => ({ authoring: { skills: true, groups, ...extra } });

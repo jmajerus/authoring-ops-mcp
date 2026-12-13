@@ -39,7 +39,7 @@ uses that copy instead.
 | A deploy from a branch other than main, or from a checkout with uncommitted changes | drift | its `/health` (`deployed`) |
 | A terminology subscriber that is blocked, behind for too long, or gone quiet | fail / drift | terminology-mcp's subscriber registry |
 | A cross-service check with items waiting on the worklist: one line for each service whose data the fix changes, counting its items and linked to the worklist of just those (`?owner=`). From a feed without per-owner counts, one line a check, credited to the first service its fix names | as the check says | holdings-mcp's `/api/checks` |
-| A tool the skills call that its service no longer lists, or one they call that `tools-used.json` misses | fail / drift | the skills' `tools-used.json`, against each listing |
+| A tool the skills call that its service no longer lists, or one they name that `tools-used.json` misses (as called or `named_only`) | fail / drift | the skills' `tools-used.json`, against each listing |
 | More tools across the suite than `tool_budget`, when the suite config sets one | drift | the listings |
 | A tool the skills call that their portal leaves out; one a portal's list names that its service doesn't list; one a service lists that no portal has | drift | the skills' `tools-used.json` and the listings, against the suite config |
 | A portal Cloudflare doesn't have, one exposing tools its list leaves out or leaving off tools it has, a server it links that the suite doesn't know, or Cloudflare's copy of a service's tools out of date | drift | Cloudflare's API, with a read-only token |
@@ -83,7 +83,7 @@ portals share no tools: a client adds a portal to get its tools, and never gets 
   sets and hierarchy, and checks on a draft.
 - `authoring-ext` (authoring-ext.majerus.us), added beside `authoring` when needed, never alone: its tools start from a lookup the authoring
   portal has. `browsing` only reads, but a writer seldom needs it; `curation` changes shared data for reasons
-  other than the piece; `intake` brings papers in; `library-admin` rearranges or deletes Zotero records;
+  other than the piece; `intake` brings papers and free books in; `library-admin` rearranges or deletes Zotero records;
   `publishing` sends work out; `ops` runs the suite.
 
 A tool you keep adding `authoring-ext` for while writing belongs in `reading`. These are findings:
@@ -145,7 +145,10 @@ one as it is, for development. The deploy makes it at the pinned ref, so that re
 To ship new skills, tag authoring-skills, change the ref in the suite config, and deploy.
 
 The copy includes `tools-used.json`, the tools the skills call by service. Each poll compares it with what
-every service lists, so a renamed or retired tool shows up as a finding before a skill trips over it.
+every service lists, so a renamed or retired tool shows up as a finding before a skill trips over it. Its
+`named_only` (`{ "corpus-mcp": ["request_open_book"] }`) holds tools the skills name without calling, such as one
+they say is the owner's to use: those are watched for renames too (drift, since only the text goes wrong), but no
+skill needs them, so the skills' portal needn't have them.
 
 ## What it serves
 

@@ -21,6 +21,9 @@ export interface SkillSet {
   skills: Skill[];
   /** tools-used.json: the tools the skills call, by service. Undefined when that ref has no such file. */
   toolsUsed?: Record<string, string[]>;
+  /** tools-used.json's named_only: tools the skills name without calling ("no skill makes it"), by service. Watched
+   *  for renames, but no skill needs them in its portal. */
+  toolsNamed?: Record<string, string[]>;
   /** Every `name` or `name_like_this` the skills' Markdown puts in backticks: tool names among field names. */
   mentioned: string[];
 }
@@ -59,12 +62,16 @@ export function loadSkills(dir: string): SkillSet | undefined {
       mentioned: [...all].sort(), own: [...own].sort(),
     };
   });
-  let toolsUsed: Record<string, string[]> | undefined;
+  let toolsUsed: Record<string, string[]> | undefined, toolsNamed: Record<string, string[]> | undefined;
+  const byService = (raw: Record<string, unknown>) =>
+    Object.fromEntries(Object.entries(raw).filter(([, tools]) => Array.isArray(tools)).map(([service, tools]) => [service, (tools as unknown[]).map(String)]));
   try {
     const raw = JSON.parse(fs.readFileSync(path.join(dir, "tools-used.json"), "utf8")) as Record<string, unknown>;
-    toolsUsed = Object.fromEntries(Object.entries(raw).filter(([, tools]) => Array.isArray(tools)).map(([service, tools]) => [service, (tools as unknown[]).map(String)]));
+    toolsUsed = byService(raw);
+    const named = raw.named_only;
+    if (typeof named === "object" && named !== null && !Array.isArray(named)) toolsNamed = byService(named as Record<string, unknown>);
   } catch { /* A ref from before the file existed: the drift check says so instead of passing. */ }
-  return { dir, version, skills, ...(toolsUsed ? { toolsUsed } : {}), mentioned: [...mentioned].sort() };
+  return { dir, version, skills, ...(toolsUsed ? { toolsUsed } : {}), ...(toolsNamed ? { toolsNamed } : {}), mentioned: [...mentioned].sort() };
 }
 
 /** One file of a skill. Only files the listing names can be read, so a path can't leave the skill's folder. */
