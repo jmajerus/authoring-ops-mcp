@@ -202,8 +202,14 @@ export class LiveSkills {
       fs.rmSync(fetched.dir, { recursive: true, force: true });
       return { status: "blocked", problems };
     }
-    // What was served stays here, so there's always a tag to roll back to: the deploy's seed, the first time.
-    if (active) this.adopt(active);
+    // What was served stays here, so there's always a tag to roll back to: the deploy's seed, the first time. Not
+    // serving the new tag without it: a sync that couldn't be undone is tried again later, as a failed download is.
+    try {
+      if (active) this.adopt(active);
+    } catch (error) {
+      fs.rmSync(fetched.dir, { recursive: true, force: true });
+      return { status: "failed", error: `${active!.version.ref} can't be kept to roll back to: ${(error as Error).message}` };
+    }
     this.place(fetched.dir, request.tag);
     this.point(request.tag);
     this.prune();
@@ -218,16 +224,18 @@ export class LiveSkills {
     fs.renameSync(next, path.join(this.dir, "current"));
   }
 
-  /** A copy of skills served from elsewhere (the deploy's seed), under its tag, unless one is here already. */
-  private adopt(set: SkillSet): void {
+  /** A copy of skills served from elsewhere (the deploy's seed), under its tag, unless one is here already. Throws
+   *  when it can't be made. */
+  protected adopt(set: SkillSet): void {
     const tag = set.version.ref;
     if (!semverOf(tag) || path.resolve(set.dir) === path.resolve(this.dir, tag) || fs.existsSync(path.join(this.dir, tag))) return;
     const staging = path.join(this.dir, `.staging-${tag}-${randomBytes(4).toString("hex")}`);
     try {
       fs.cpSync(set.dir, staging, { recursive: true, dereference: true });
       fs.renameSync(staging, path.join(this.dir, tag));
-    } catch {
-      fs.rmSync(staging, { recursive: true, force: true }); // Only a rollback target lost: no reason to hold the sync back.
+    } catch (error) {
+      fs.rmSync(staging, { recursive: true, force: true });
+      throw error;
     }
   }
 

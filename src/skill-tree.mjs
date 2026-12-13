@@ -49,8 +49,22 @@ export function highestTagName(names) {
  * @returns {{ skills: string[], tools_used: boolean }}
  */
 export function copySkillTree(source, out) {
-  const skills = fs.readdirSync(source).filter((d) => fs.existsSync(path.join(source, d, "SKILL.md"))).sort();
+  const skills = [];
+  for (const entry of fs.readdirSync(source, { withFileTypes: true })) {
+    if (!fs.existsSync(path.join(source, entry.name, "SKILL.md"))) continue;
+    // A skill is a folder of its own: a link to one, in the tree or out of it, would be followed, not copied.
+    if (!entry.isDirectory()) throw new Error(`${path.join(source, entry.name)} links to a folder; a skill must be a folder of its own.`);
+    skills.push(entry.name);
+  }
+  skills.sort();
   if (!skills.length) throw new Error("no SKILL.md folders found");
+  const toolsFile = path.join(source, "tools-used.json");
+  if (fs.existsSync(toolsFile)) {
+    let raw;
+    try { raw = JSON.parse(fs.readFileSync(toolsFile, "utf8")); } catch (error) { throw new Error(`tools-used.json isn't JSON (${error.message}).`); }
+    const wrong = toolsUsedError(raw);
+    if (wrong) throw new Error(`tools-used.json ${wrong}.`);
+  }
   const tree = fs.realpathSync(source);
   fs.mkdirSync(out, { recursive: true });
   for (const skill of skills) copyThrough(tree, path.join(source, skill), path.join(out, skill));
@@ -62,6 +76,48 @@ export function copySkillTree(source, out) {
     if (file === "tools-used.json") toolsUsed = true;
   }
   return { skills, tools_used: toolsUsed };
+}
+
+/** @param {string} p */
+/**
+ * What's wrong with tools-used.json's shape, or undefined: it must map at least one service to the names of the
+ * tools the skills call, and may hold named_only, the same for tools they only name. Anything else would read as
+ * an empty list, and a check against an empty list passes whatever the skills call.
+ * @param {unknown} raw
+ * @returns {string | undefined}
+ */
+export function toolsUsedError(raw) {
+  const isMap = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+  const isNames = (v) => Array.isArray(v) && v.length > 0 && v.every((t) => typeof t === "string" && /^[a-z][a-z0-9_]*$/.test(t));
+  if (!isMap(raw)) return "must be { service: [tool, ...] }";
+  const services = Object.entries(raw).filter(([k]) => k !== "named_only");
+  if (!services.length) return "names no service";
+  for (const [service, tools] of services) if (!isNames(tools)) return `${service} must list tool names`;
+  if (raw.named_only !== undefined) {
+    if (!isMap(raw.named_only)) return "named_only must be { service: [tool, ...] }";
+    for (const [service, tools] of Object.entries(raw.named_only)) if (!isNames(tools)) return `named_only.${service} must list tool names`;
+  }
+  return undefined;
+}
+
+/**
+ * The suite config's skills: { repo, ref } to pin a ref, or { repo, auto_sync: true } to follow the release tags.
+ * Shared by the server's config and the deploy's vendor script, so neither takes what the other refuses.
+ * @param {unknown} raw
+ * @returns {{ repo: string, ref?: string, auto_sync?: boolean }}
+ */
+export function parseSkillsConfig(raw) {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) throw new Error("skills must be { repo, ref } or { repo, auto_sync: true }.");
+  const { repo, ref, auto_sync } = /** @type {Record<string, unknown>} */ (raw);
+  // It goes into GitHub's URLs, and names the checkout beside this one.
+  if (typeof repo !== "string" || !/^[\w.-]+\/[\w.-]+$/.test(repo) || repo.split("/").some((part) => /^\.+$/.test(part))) {
+    throw new Error(`skills.repo must be owner/name, not ${JSON.stringify(repo)}.`);
+  }
+  if (auto_sync !== undefined && typeof auto_sync !== "boolean") throw new Error("skills.auto_sync must be true or false.");
+  if (ref !== undefined && (typeof ref !== "string" || !ref.trim())) throw new Error("skills.ref must be a tag, branch, or commit.");
+  if (auto_sync && ref) throw new Error("skills has both ref and auto_sync: pin a ref, or follow the tags, not both.");
+  if (!auto_sync && !ref) throw new Error("skills needs a ref to pin, or \"auto_sync\": true to follow the repository's tags.");
+  return auto_sync ? { repo, auto_sync: true } : { repo, ref: /** @type {string} */ (ref) };
 }
 
 /** @param {string} p */

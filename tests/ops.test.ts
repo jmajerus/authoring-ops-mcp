@@ -823,7 +823,7 @@ describe("vendoring the skills", () => {
     fs.writeFileSync(path.join(checkout, "survey/SKILL.md"), "---\nname: survey\ndescription: d\n---\n");
     fs.writeFileSync(path.join(checkout, "shared/library.md"), "# shared\n");
     fs.symlinkSync("../shared/library.md", path.join(checkout, "survey/library.md"));
-    fs.writeFileSync(path.join(checkout, "tools-used.json"), "{}");
+    fs.writeFileSync(path.join(checkout, "tools-used.json"), JSON.stringify({ "a-mcp": ["one"] }));
     fs.writeFileSync(path.join(checkout, "skill-groups.json"), JSON.stringify({ groups: [{ name: "Research", skills: ["survey"] }] }));
     fs.writeFileSync(path.join(root, "secret.txt"), "not a skill\n");
     const git = (...args: string[]) => execFileSync("git", ["-C", checkout, "-c", "user.name=t", "-c", "user.email=t@t", ...args], { stdio: "ignore" });
@@ -852,6 +852,22 @@ describe("vendoring the skills", () => {
     fs.writeFileSync(r.suite, JSON.stringify({ skills: { repo: "me/skills-repo", auto_sync: true } }));
     expect(vendorSkills({ from: r.checkout, out: r.out, suite: r.suite })).toMatchObject({ ref: "v0.10.0", skills: ["survey"] });
     expect(fs.readFileSync(path.join(r.out, "survey/SKILL.md"), "utf8")).toContain("later");
+  });
+
+  it("checks the suite's skills as the server does, and refuses a skill folder that is a link", async () => {
+    const { vendorSkills } = await import("../tools/vendor-skills.mjs");
+    const r = repo();
+    const run = () => vendorSkills({ from: r.checkout, out: r.out, suite: r.suite });
+    fs.writeFileSync(r.suite, JSON.stringify({ skills: { repo: "me/skills-repo", ref: "v1", auto_sync: true } }));
+    expect(run).toThrow(/both ref and auto_sync/);
+    fs.writeFileSync(r.suite, JSON.stringify({ skills: { repo: "me/skills-repo" } }));
+    expect(run).toThrow(/needs a ref/);
+    fs.writeFileSync(r.suite, JSON.stringify({ skills: { repo: "../skills-repo", ref: "v1" } }));
+    expect(run).toThrow(/owner\/name/);
+    fs.writeFileSync(r.suite, JSON.stringify({ skills: { repo: "me/skills-repo", ref: "v1" } }));
+    fs.symlinkSync("survey", path.join(r.checkout, "survey-again"));
+    expect(() => vendorSkills({ worktree: true, from: r.checkout, out: r.out, suite: r.suite })).toThrow(/survey-again links to a folder/);
+    expect(fs.existsSync(r.out)).toBe(false);
   });
 
   it("refuses a link out of the skills, or to a folder, and leaves no copy", async () => {
@@ -1472,6 +1488,47 @@ describe("skills auto-sync", () => {
     expect(s.skills?.sync).toBeUndefined();
     expect(skillIds(s)).toEqual(["skills:newer-tag"]);
     expect(dashboardPage(s, "test", { admin: true })).not.toContain("/admin/skills/");
+  });
+
+  it("refuses a skill folder that is a link, and a tools-used.json of the wrong shape", async () => {
+    const { w, poller, trees, live, leftovers } = started();
+    await poller.poll();
+    const linked = tree();
+    fs.renameSync(path.join(linked, "survey"), path.join(path.dirname(linked), "survey-elsewhere"));
+    fs.symlinkSync("../survey-elsewhere", path.join(linked, "survey"));
+    const shapes: [string, unknown][] = [["v0.5.2", []], ["v0.5.3", {}], ["v0.5.4", { "a-mcp": "one" }], ["v0.5.5", { "a-mcp": ["one"], named_only: ["x"] }]];
+    const cases: [string, string, RegExp][] = [["v0.5.6", linked, /links to a folder; a skill must be a folder of its own/]];
+    for (const [tag, shape] of shapes) {
+      const dir = tree();
+      fs.writeFileSync(path.join(dir, "tools-used.json"), JSON.stringify(shape));
+      cases.unshift([tag, dir, /tools-used\.json (must be|names no service|a-mcp must list|named_only must be)/]);
+    }
+    const all: Record<string, string> = { "v0.5.0": "c050", "v0.5.1": "c051" };
+    for (const [tag, dir, why] of cases.sort(([a], [b]) => a.localeCompare(b))) {
+      trees[tag] = dir;
+      all[tag] = `c${tag.replaceAll(/\D/g, "")}`;
+      tagged(w, all);
+      const s = await poller.pollByHand();
+      expect(poller.skills?.version.ref).toBe("v0.5.1");
+      expect(s.findings.find((f) => f.id === "skills:sync-blocked")?.summary).toMatch(why);
+    }
+    expect(live.current()).toBe("v0.5.1");
+    expect(leftovers()).toEqual([]);
+  });
+
+  it("doesn't serve a new tag when the one it replaces can't be kept to roll back to", async () => {
+    class NoRoom extends LiveSkills { protected override adopt(): void { throw new Error("ENOSPC: no space left on device"); } }
+    const dir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "ops-live-")), "skills");
+    const live = new NoRoom(dir, { extract: async () => tree() });
+    const store = new Store();
+    const { w, poller } = world(loadSkills(seed("v0.5.0", "c050")), undefined, suiteWith(), undefined, { liveSkills: live, store });
+    tagged(w, { "v0.5.0": "c050", "v0.5.1": "c051" });
+    await poller.poll();
+    expect(poller.skills?.version.ref).toBe("v0.5.0");
+    expect(live.current()).toBeUndefined();
+    expect(live.tags()).toEqual([]);
+    expect(fs.readdirSync(dir).filter((n) => n.startsWith("."))).toEqual([]);
+    expect(store.skills().failed?.error).toBe("v0.5.0 can't be kept to roll back to: ENOSPC: no space left on device");
   });
 
   it("fetches GitHub's tarball, and refuses one with a link out of the tree", async () => {

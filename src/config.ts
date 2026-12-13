@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import { type ForkConfig, githubRepo } from "./github.js";
+import { parseSkillsConfig } from "./skill-tree.mjs";
 import type { InstalledSource } from "./installed.js";
 
 /**
@@ -190,17 +191,8 @@ export function parseConfig(raw: unknown): SuiteConfig {
   };
 }
 
-function parseSkills(raw: unknown): SkillsConfig {
-  if (!isObject(raw)) throw new Error("skills must be { repo, ref } or { repo, auto_sync: true }.");
-  const repo = text(raw.repo, "skills.repo");
-  // It goes into GitHub's URLs.
-  if (!/^[\w.-]+\/[\w.-]+$/.test(repo) || repo.split("/").some((part) => /^\.+$/.test(part))) throw new Error(`skills.repo must be owner/name, not ${JSON.stringify(repo)}.`);
-  if (raw.auto_sync !== undefined && typeof raw.auto_sync !== "boolean") throw new Error("skills.auto_sync must be true or false.");
-  const ref = raw.ref === undefined ? undefined : text(raw.ref, "skills.ref");
-  if (raw.auto_sync && ref) throw new Error("skills has both ref and auto_sync: pin a ref, or follow the tags, not both.");
-  if (!raw.auto_sync && !ref) throw new Error("skills needs a ref to pin, or \"auto_sync\": true to follow the repository's tags.");
-  return raw.auto_sync ? { repo, auto_sync: true } : { repo, ref };
-}
+/** In src/skill-tree.mjs, so the deploy's vendor script checks the same. */
+const parseSkills = (raw: unknown): SkillsConfig => parseSkillsConfig(raw);
 
 function parseUptime(raw: unknown, suite: string): { url: string; group: string; alerts?: string[] } {
   if (!isObject(raw)) throw new Error("uptime must be { url, group }.");

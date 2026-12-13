@@ -8,7 +8,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { copySkillTree, highestTagName } from "../src/skill-tree.mjs";
+import { copySkillTree, highestTagName, parseSkillsConfig } from "../src/skill-tree.mjs";
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 
@@ -21,8 +21,11 @@ const USAGE = `Usage: npm run skills -- [--ref <tag, branch, or commit>] [--work
   --from        the checkout, if it isn't beside this one (or set OPS_SKILLS_CHECKOUT)`;
 
 export function vendorSkills({ ref, worktree = false, from, out = path.join(root, "skills"), suite = process.env.OPS_SUITE ?? path.join(root, "suites/authoring.json") } = {}) {
-  const config = JSON.parse(fs.readFileSync(suite, "utf8")).skills;
-  if (!config) return null;
+  const raw = JSON.parse(fs.readFileSync(suite, "utf8")).skills;
+  if (raw === undefined) return null;
+  // As the server reads it: a pinned ref or auto_sync, and a repository named owner/name.
+  let config;
+  try { config = parseSkillsConfig(raw); } catch (error) { throw new Error(`${suite}: ${error.message}`); }
   const checkout = from ?? process.env.OPS_SKILLS_CHECKOUT ?? path.join(root, "..", String(config.repo).split("/").pop());
   if (!fs.existsSync(path.join(checkout, ".git"))) throw new Error(`No checkout of ${config.repo} at ${checkout}. Clone it there, or name it with --from.`);
   const git = (...args) => execFileSync("git", ["-C", checkout, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
