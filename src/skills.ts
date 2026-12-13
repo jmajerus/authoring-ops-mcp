@@ -95,6 +95,28 @@ export function loadSkills(dir: string): SkillSet | undefined {
   };
 }
 
+/** Which section of tools-used.json a tool is in: called through the skills' portal, through another, or only named. */
+export type ToolSection = "core" | "extended" | "mentioned";
+
+/** What each section means, for a cell's title on the pages. */
+export const SECTION_TITLES: Record<ToolSection, string> = {
+  core: "core: the skills call it through their own portal",
+  extended: "extended: the skills call it through another portal, added beside theirs",
+  mentioned: "mentioned: the skills' text names it, but no skill calls it",
+};
+
+/** Each tool tools-used.json has, by service, with its section. */
+export function toolSectionMap(set: Pick<SkillSet, "toolsUsed" | "toolsExtended" | "toolsMentioned"> | undefined): Record<string, Record<string, ToolSection>> {
+  const map: Record<string, Record<string, ToolSection>> = {};
+  const add = (by: Record<string, string[]> | undefined, section: ToolSection) => {
+    for (const [service, tools] of Object.entries(by ?? {})) for (const tool of tools) (map[service] ??= {})[tool] ??= section;
+  };
+  add(set?.toolsUsed, "core");
+  add(set?.toolsExtended, "extended");
+  add(set?.toolsMentioned, "mentioned");
+  return map;
+}
+
 /** Every tool the skills call, by service: through their own portal (core) and through another (extended). */
 export function calledTools(set: Pick<SkillSet, "toolsUsed" | "toolsExtended"> | undefined): Record<string, string[]> {
   const all: Record<string, string[]> = {};

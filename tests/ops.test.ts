@@ -22,7 +22,7 @@ import { type CloudflareGet, CloudflareError, matchServers } from "../src/portal
 import { healthStatus, serveHttp } from "../src/server.js";
 import { copySkillTree, toolSections, toolsUsedError } from "../src/skill-tree.mjs";
 import { LiveSkills, SyncError, fetchAndMaterializeTag, gateBasis, gateProblems, loadActiveSkills } from "../src/skills-sync.js";
-import { type SkillSet, calledTools, describedServers, loadSkills, readSkillFile, skillSummary } from "../src/skills.js";
+import { type SkillSet, describedServers, toolSectionMap, loadSkills, readSkillFile, skillSummary } from "../src/skills.js";
 import { Store } from "../src/store.js";
 
 const config = parseConfig({
@@ -533,12 +533,12 @@ describe("skills", () => {
     expect(statusOf(s)).toMatchObject({ portals: [{ name: "authoring", hostname: "authoring.example.com", tools: 4, groups: { core: 4 } }, { name: "admin", tools: 3, groups: { ops: 2, library: 1 } }] });
     expect(dashboardPage(s, "test", { admin: true, now: Date.parse("2026-11-16T12:00:00Z") })).toContain(`; 4 in the authoring portal and 3 in the admin portal, <a href="/tools">by group</a>`);
     expect(dashboardPage(s, "test", { now: Date.parse("2026-11-16T12:00:00Z") })).toContain(`<a class="card" href="/tools"><strong>7</strong><span class="s">tools · 4 in the authoring portal</span><br><span class="pill up"><span class="dot"></span>every tool sorted</span></a>`);
-    const page = toolsPage(s, "test", sorted.poller.config.portals, { "a-mcp": ["one"] }, { now: Date.parse("2026-11-16T12:00:00Z") });
+    const page = toolsPage(s, "test", sorted.poller.config.portals, { "a-mcp": { one: "core" } }, { now: Date.parse("2026-11-16T12:00:00Z") });
     for (const shown of ["every tool sorted", `<strong>4</strong><span class="s">in the authoring portal</span>`, `<strong>3</strong><span class="s">in the admin portal</span>`,
       `<a href="#core">core</a>`, `<h2 id="portal-admin">admin portal <span class="s">3</span></h2>`, `<h3 id="ops">ops <span class="s">2</span></h3>`,
       // Each portal's name once beside its groups, and each service's once beside its tools.
       `<td rowspan="2">admin <span class="s">3</span></td>`,
-      `<td rowspan="1"><a href="https://a.example/">a</a> <span class="s">1</span></td><td><code>one</code></td><td><span title="called by the skills">✓</span></td><td></td>`,
+      `<td rowspan="1"><a href="https://a.example/">a</a> <span class="s">1</span></td><td><code>one</code></td><td><span title="core: the skills call it through their own portal">core</span></td><td></td>`,
       // No Skills column where the skills call none of the group's tools.
       `<a href="/services/b-mcp">b</a> <span class="s">1</span></td><td><code>three</code></td><td></td></tr>`,
       `<a href="https://authoring.example.com/">authoring.example.com</a>`, "not read: no Cloudflare token", "not created yet"]) expect(page).toContain(shown);
@@ -805,9 +805,9 @@ endpoints:
     const badge = `<a href="http://g:8080/endpoints/test_a-mcp"><img src="http://g:8080/api/v1/endpoints/test_a-mcp/response-times/24h/badge.svg" alt="response time, 24 hours" height="20"></a>`;
     for (const options of [{ admin: true, now }, { lan: true, now }]) expect(dashboardPage(s, "test", options)).toContain(badge);
     expect(dashboardPage(s, "test", { lan: true, now })).toContain(`Response times and alerts: <a href="http://g:8080">Gatus</a>`);
-    expect(servicePage(s, "a-mcp", [], now, true)).toContain(`<img src="http://g:8080/api/v1/endpoints/test_a-mcp/response-times/24h/chart.svg"`);
+    expect(servicePage(s, "a-mcp", {}, now, true)).toContain(`<img src="http://g:8080/api/v1/endpoints/test_a-mcp/response-times/24h/chart.svg"`);
     // Off the LAN, Gatus's LAN address shows nowhere.
-    for (const page of [dashboardPage(s, "test", { now }), servicePage(s, "a-mcp", [], now)!]) expect(page).not.toContain("g:8080");
+    for (const page of [dashboardPage(s, "test", { now }), servicePage(s, "a-mcp", {}, now)!]) expect(page).not.toContain("g:8080");
     expect(JSON.stringify(statusOf(s))).not.toContain("g:8080");
   });
 
@@ -1040,7 +1040,7 @@ describe("the server", () => {
       for (const shown of ["A third-party server", "version 0.15.1", `<a href="https://github.com/up/b">its project</a>`,
         `Runs <a href="https://github.com/me/b/tree/lan">me/b lan</a> <span class="s">(its commit can't be read from the server: the comparisons are of the branch's tip)</span>, a fork of <a href="https://github.com/up/b">up/b</a>.`,
         "v2.0.0</a> <span class=\"s\">(", ": 3 commits ahead, 40 behind.", `<a href="https://github.com/up/b/compare/main...me:b:lan">3 commits ahead, 300 behind</a>`,
-        "<code>three</code></td><td>called by the skills", "<code>four</code></td><td></td>", "called by the skills, not listed",
+        "<code>three</code></td><td><span title=\"core: the skills call it through their own portal\">core</span>", "<code>four</code></td><td></td>", "core, not listed",
         "b-mcp no longer lists gone, which the skills call."]) expect(page).toContain(shown);
 
       expect(page).toContain(`<link rel="icon" href="/favicon.svg" type="image/svg+xml">`);
@@ -1157,7 +1157,7 @@ describe("the server", () => {
       severity: "drift", fix: "me/b: node lan/deploy.mjs", summary: "me/b's lan has 2 commits that b-mcp doesn't run yet.",
     });
 
-    const page = servicePage(poller.snapshot!, "b-mcp", [], w.now.getTime())!;
+    const page = servicePage(poller.snapshot!, "b-mcp", {}, w.now.getTime())!;
     const home = dashboardPage(poller.snapshot!, "test", { now: w.now.getTime() });
     expect(home).toContain("<td><code>cb7d56d</code></td><td><span title=\"2026-11-16T10:00:00.000Z\">");
     for (const shown of [`Runs <a href="https://github.com/me/b/commit/${sha}">cb7d56d</a>, installed `, `<a href="https://github.com/me/b/compare/${sha}...lan">2 commits on lan not deployed yet</a>`,
@@ -1176,7 +1176,7 @@ describe("the server", () => {
     expect(poller.snapshot!.findings.find((f) => f.id === "source:installed:b-mcp")).toMatchObject({
       severity: "drift", summary: "Which commit b-mcp runs can't be read from its server.", detail: "ssh u@b: Permission denied (publickey).",
     });
-    const page = servicePage(poller.snapshot!, "b-mcp", [], w.now.getTime())!;
+    const page = servicePage(poller.snapshot!, "b-mcp", {}, w.now.getTime())!;
     expect(page).not.toContain("Permission denied");
   });
 
@@ -1204,7 +1204,7 @@ describe("the server", () => {
   it("shows a library's numbers from the service that keeps them, and says when they can't be read", async () => {
     const { w, poller } = world();
     await poller.poll();
-    let page = servicePage(poller.snapshot!, "b-mcp", [], w.now.getTime())!;
+    let page = servicePage(poller.snapshot!, "b-mcp", {}, w.now.getTime())!;
     for (const shown of ["<h2>Library <span class=\"s\">Personal library</span></h2>", "<strong>1,210</strong><span class=\"s\">items</span>",
       "<strong>42</strong><span class=\"s\">collections</span>", "book 900 · journal article 250 · webpage 40 · thesis 20", "3 in the trash · 1 saved search · synced <span title=\"2026-11-16T11:58:00Z\">2 min</span> ago",
       "From h-mcp's mirror of Zotero."]) expect(page).toContain(shown);
@@ -1215,7 +1215,7 @@ describe("the server", () => {
     w.stats = new Error("connect ECONNREFUSED");
     w.tick(1);
     await poller.poll();
-    page = servicePage(poller.snapshot!, "b-mcp", [], w.now.getTime())!;
+    page = servicePage(poller.snapshot!, "b-mcp", {}, w.now.getTime())!;
     expect(page).toContain("<strong>1,210</strong>");
     expect(page).toMatch(/it isn't answering just now, so these are from <span[^>]*>1 min<\/span> ago/);
     expect(page).not.toContain("ECONNREFUSED");
@@ -1645,7 +1645,9 @@ describe("extended tools (called through another portal)", () => {
     await client.close();
     expect(listed.skills.map((k: { name: string; extra_portals?: string[] }) => [k.name, k.extra_portals])).toEqual([["gather", ["ext"]], ["plain", undefined]]);
     // The tools page marks it as one the skills call.
-    expect(toolsPage(s, "test", suite().portals, calledTools(set))).toContain('<code>two</code></td><td><span title="called by the skills">✓</span>');
+    const tools = toolsPage(s, "test", suite().portals, toolSectionMap(set));
+    expect(tools).toContain('<code>one</code></td><td><span title="core: the skills call it through their own portal">core</span>');
+    expect(tools).toContain('<code>two</code></td><td><span title="extended: the skills call it through another portal, added beside theirs">extended</span>');
   });
 
   it("an extended tool no portal has: a finding and a held-back tag, until a portal's list has it", async () => {
@@ -1678,6 +1680,21 @@ describe("extended tools (called through another portal)", () => {
     expect(ids((await polled(skills({ core: { "a-mcp": ["one"] }, extended: { "a-mcp": ["two"] } }))).s)).not.toContain("skills:unwatched:a-mcp:two");
     // Without it, the same skill's `two` is a tool nothing watches.
     expect(ids((await polled(skills({ core: { "a-mcp": ["one"] } }))).s)).toContain("skills:unwatched:a-mcp:two");
+  });
+
+  it("the tools and service pages say each tool's section: core, extended, or mentioned", async () => {
+    const set = skills({ core: { "a-mcp": ["one"] }, extended: { "a-mcp": ["two"] }, mentioned: { "a-mcp": ["three"] } }, ["one", "two", "three"]);
+    const { s } = await polled(set, suite("ext"), ["one", "two", "three"]);
+    const cell = (tool: string, section: string) => `<code>${tool}</code></td><td><span title="${section}:`;
+    const tools = toolsPage(s, "test", suite("ext").portals, toolSectionMap(set));
+    for (const [tool, section] of [["one", "core"], ["two", "extended"], ["three", "mentioned"]]) expect(tools).toContain(cell(tool, section));
+    let page = servicePage(s, "a-mcp", toolSectionMap(set)["a-mcp"])!;
+    for (const [tool, section] of [["one", "core"], ["two", "extended"], ["three", "mentioned"]]) expect(page).toContain(cell(tool, section));
+    // Gone from the service: a called tool is broken, a mentioned one only out of date.
+    const { s: after } = await polled(set, suite("ext"), ["one"]);
+    page = servicePage(after, "a-mcp", toolSectionMap(set)["a-mcp"])!;
+    expect(page).toContain(pillHtml("down", "extended, not listed"));
+    expect(page).toContain(pillHtml("stale", "mentioned, not listed"));
   });
 
   it("without extended, nothing changes; and the file's sections are checked", async () => {
