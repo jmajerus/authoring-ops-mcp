@@ -4,7 +4,7 @@ import {
   type ChecksState, type Deployed, type FetchJson, type ListTools, type StatsState, type SubscribersState, type ToolsState,
   fetchJson, listTools, probeChecks, probeHealth, probeStats, probeSubscribers, probeTools,
 } from "./probes.js";
-import { type ForkState, type GitHubGet, type Installed, githubGet, githubRepo, probeFork } from "./github.js";
+import { type ForkState, type GitHubGet, type Installed, type SkillsUpstream, githubGet, githubRepo, probeFork, probeSkillsUpstream } from "./github.js";
 import { type ReadInstalled, sshInstalled } from "./installed.js";
 import { instructionsFor, ownDescriptions } from "./mcp.js";
 import { type CloudflareGet, type PortalsState, readPortals } from "./portals.js";
@@ -28,7 +28,11 @@ export interface Snapshot {
   portals_read?: { ok: boolean; checked_at: string };
   /** Gatus's address, for the LAN pages' link to response times and alerts. */
   uptime?: string;
-  skills?: { version: SkillsVersion; names: string[]; tools_checked: number; list: SkillRow[]; groups?: { name: string; about?: string }[] };
+  skills?: {
+    version: SkillsVersion; names: string[]; tools_checked: number; list: SkillRow[]; groups?: { name: string; about?: string }[];
+    /** The skills repository on GitHub against what's served: newer commits on its default branch, and its highest tag. */
+    upstream?: SkillsUpstream;
+  };
   findings: Finding[];
 }
 
@@ -120,6 +124,8 @@ export class Poller {
   private readonly clock: () => Date;
   private readonly cloudflare: CloudflareGet | undefined;
   private portals: PortalsState | undefined;
+  /** The skills repository on GitHub, as last checked: every FORK_SECONDS, or at once on a poll by hand. */
+  private skillsUpstream: SkillsUpstream | undefined;
   /** The skills this release carries, if any. They don't change while it runs. */
   readonly skills: SkillSet | undefined;
 
@@ -203,7 +209,8 @@ export class Poller {
     // By name, so a row is where you'd look for it, whatever order the config lists them in.
     services.sort((a, b) => a.name.localeCompare(b.name));
     const portals = await this.portalsOf(services, at, relist);
-    const findings = findFindings(config, services, subscribers, checks, this.store, at, this.skills, portals);
+    const upstream = await this.skillsUpstreamOf(at, relist);
+    const findings = findFindings(config, services, subscribers, checks, this.store, at, this.skills, portals, upstream);
     this.store.save();
     this.snapshot = {
       suite: config.suite, ...(config.portal ? { portal: config.portal } : {}), polled_at: at, services, ...(config.uptime ? { uptime: config.uptime.url } : {}),
@@ -219,10 +226,20 @@ export class Poller {
         tools_checked: Object.values(this.skills.toolsUsed ?? {}).flat().length,
         list: skillRows(this.skills, services),
         ...(this.skills.groups ? { groups: this.skills.groups.map(({ name, about }) => ({ name, ...(about ? { about } : {}) })) } : {}),
+        ...(upstream ? { upstream } : {}),
       } } : {}),
       findings,
     };
     return this.snapshot;
+  }
+
+  /** The served skills against their repository on GitHub, checked every FORK_SECONDS, or now on a poll by hand. */
+  private async skillsUpstreamOf(at: string, relist: boolean): Promise<SkillsUpstream | undefined> {
+    if (!this.skills) return undefined;
+    const last = this.skillsUpstream;
+    if (last && !relist && Date.parse(at) - Date.parse(last.checked_at) < FORK_SECONDS * 1000) return last;
+    this.skillsUpstream = await probeSkillsUpstream(this.skills.version, this.github, at, last);
+    return this.skillsUpstream;
   }
 
   /** What the portals expose, read from Cloudflare every PORTALS_SECONDS, or now on a poll by hand. */

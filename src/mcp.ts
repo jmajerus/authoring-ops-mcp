@@ -54,6 +54,16 @@ const readOnly = { readOnlyHint: true, destructiveHint: false, idempotentHint: t
 /** How many open findings status spells out; the rest are counted. */
 const OPEN_SHOWN = 10;
 
+/** The skills repository against what's served, for status: its highest tag and newer commits on its default branch. */
+function upstreamOf(u: NonNullable<Snapshot["skills"]>["upstream"]) {
+  if (!u) return {};
+  return { upstream: {
+    ok: u.ok, checked_at: u.checked_at, ...(u.error ? { error: u.error } : {}),
+    ...(u.latest_tag ? { latest_tag: u.latest_tag.name, tag_ahead: u.latest_tag.ahead } : {}),
+    ...(u.head ? { branch: u.head.branch, branch_ahead: u.head.ahead } : {}),
+  } };
+}
+
 export function statusOf(s: Snapshot) {
   return {
     suite: s.suite,
@@ -83,7 +93,7 @@ export function statusOf(s: Snapshot) {
     ...(s.subscribers ? { subscribers: s.subscribers.ok
       ? s.subscribers.items.map((u) => ({ id: u.id, pending: u.pending, blocked: u.blocked, last_seen: u.last_seen }))
       : { error: s.subscribers.error } } : {}),
-    ...(s.skills ? { skills: { ref: s.skills.version.ref, ...(s.skills.version.commit ? { commit: s.skills.version.commit.slice(0, 7) } : {}), count: s.skills.names.length } } : {}),
+    ...(s.skills ? { skills: { ref: s.skills.version.ref, ...(s.skills.version.commit ? { commit: s.skills.version.commit.slice(0, 7) } : {}), count: s.skills.names.length, ...upstreamOf(s.skills.upstream) } } : {}),
     tools_total: s.tools_total,
     ...(s.tool_budget !== undefined ? { tool_budget: s.tool_budget } : {}),
     ...(s.portals ? { portals: s.portals.map((p) => ({ name: p.name, ...(p.hostname ? { hostname: p.hostname } : {}), tools: Object.values(p.groups).reduce((n, c) => n + c, 0), groups: p.groups, ...(p.found !== undefined ? { found: p.found } : {}) })) } : {}),

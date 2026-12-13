@@ -1,6 +1,6 @@
 import { type PortalConfig, type ServiceConfig, type SuiteConfig, mergeToolGroups, skillsPortal } from "./config.js";
 import type { PortalsState } from "./portals.js";
-import type { ForkState } from "./github.js";
+import type { ForkState, SkillsUpstream } from "./github.js";
 import type { ChecksState, HealthState, StatsState, SubscribersState, ToolsState } from "./probes.js";
 import type { SkillSet } from "./skills.js";
 import type { Store } from "./store.js";
@@ -60,7 +60,7 @@ export function toolsTotal(services: ServiceState[], skills?: SkillSet, selfList
 
 export function findFindings(
   config: SuiteConfig, services: ServiceState[], subscribers: SubscribersState | undefined, checks: ChecksState | undefined,
-  store: Store, at: string, skills?: SkillSet, portals?: PortalsState,
+  store: Store, at: string, skills?: SkillSet, portals?: PortalsState, upstream?: SkillsUpstream,
 ): Finding[] {
   const found: Candidate[] = [];
   const owner = (name: string) => config.services.find((s: ServiceConfig) => s.name === name)?.repo ?? name;
@@ -149,7 +149,7 @@ export function findFindings(
     }
   }
 
-  if (skills) found.push(...skillFindings(config, services, skills), ...skillGroupFindings(skills));
+  if (skills) found.push(...skillFindings(config, services, skills), ...skillGroupFindings(skills), ...newerSkillsTag(config, skills, upstream));
   if (config.portals) found.push(...toolListFindings(config, config.portals, services, skills), ...portalTextFindings(config, services));
   if (config.portals && portals) found.push(...portalFindings(config, config.portals, services, portals));
 
@@ -336,6 +336,21 @@ function portalFindings(config: SuiteConfig, portals: PortalConfig[], services: 
 /** How many tools each group of a portal names, for the status and the pages. */
 export const toolGroupCounts = (groups: Record<string, Record<string, string[]>>): Record<string, number> =>
   Object.fromEntries(Object.entries(groups).map(([group, byService]) => [group, Object.values(byService).flat().length]));
+
+/**
+ * A newer vX.Y.Z tag in the skills repository than the one served: drift, to bump skills.ref and deploy. Commits on
+ * the default branch with no newer tag are work in progress, shown on the skills page but never a finding.
+ */
+function newerSkillsTag(config: SuiteConfig, skills: SkillSet, upstream: SkillsUpstream | undefined): Candidate[] {
+  const tag = upstream?.latest_tag;
+  if (!tag || tag.ahead <= 0 || tag.name === skills.version.ref) return [];
+  const { ref } = skills.version;
+  return [{
+    id: "skills:newer-tag", severity: "drift",
+    fix: `${config.self?.repo ?? `${config.suite}-ops-mcp`} (bump skills.ref to ${tag.name} and deploy)`,
+    summary: `The skills repository has ${tag.name} (${tag.ahead} commit${tag.ahead === 1 ? "" : "s"} ahead of ${ref}); bump skills.ref and deploy to serve it.`,
+  }];
+}
 
 /**
  * Is every skill in exactly one group of skill-groups.json, and every skill a group names in this release? A skill

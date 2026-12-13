@@ -167,13 +167,34 @@ function subscribersTable(s: Snapshot, now: number, admin: boolean, heading: "h1
 /** Whether every tool the skills call is still listed: for the skills page and its card on the overview. */
 function skillsState(s: Snapshot): string {
   const grouping = (id: string) => /^skills:(ungrouped|grouped-twice|group-unknown):/.test(id);
-  const drift = s.findings.filter((f) => f.id.startsWith("skills:") && !grouping(f.id));
+  const drift = s.findings.filter((f) => f.id.startsWith("skills:") && !grouping(f.id) && f.id !== "skills:newer-tag");
   const groups = s.findings.filter((f) => grouping(f.id));
+  const tag = s.findings.some((f) => f.id === "skills:newer-tag") ? s.skills?.upstream?.latest_tag?.name : undefined;
   return drift.some((f) => f.severity === "fail") ? pill("down", "a tool is gone") : drift.length ? pill("stale", "tool list out of step")
-    : groups.length ? pill("stale", "groups out of step") : pill("up", "every tool they call is listed");
+    : groups.length ? pill("stale", "groups out of step") : tag ? pill("stale", `${tag} available`) : pill("up", "every tool they call is listed");
 }
 
-function skillsSection(s: Snapshot, heading: "h1" | "h2" = "h2"): string {
+/**
+ * What the skills repository has that this release doesn't serve, in a few words: a newer tag, else commits on its
+ * default branch, else that it's up to date. With links, for the skills page; without, for the overview's card,
+ * which is a link itself. Empty when GitHub hasn't been asked (no repo or commit) or never answered.
+ */
+function upstreamLine(s: Snapshot, links: boolean, now: number): string {
+  const u = s.skills?.upstream;
+  const { repo, commit, ref } = s.skills?.version ?? { ref: "" };
+  if (!u || !repo || !commit) return "";
+  const to = (target: string, label: string) => (links ? link(`https://github.com/${repo}/compare/${commit}...${encodeURIComponent(target)}`, label) : esc(label));
+  const commits = (n: number) => `${n} commit${n === 1 ? "" : "s"}`;
+  const tag = u.latest_tag && u.latest_tag.ahead > 0 && u.latest_tag.name !== ref ? u.latest_tag : undefined;
+  const line = tag ? to(tag.name, `Newer tag ${tag.name} (${commits(tag.ahead)} ahead of ${ref})`)
+    : u.head && u.head.ahead > 0 ? to(u.head.branch, `${commits(u.head.ahead)} on ${u.head.branch} not yet served`)
+    : u.head ? esc(`Up to date with ${u.head.branch}`) : "";
+  if (u.ok) return line;
+  const why = links ? ` <span class="s">(GitHub didn't answer ${time(u.checked_at, now)} ago${line ? "; this is from the last check that did" : ""})</span>` : "";
+  return line ? `${line}${why}` : links ? `<span class="s">GitHub can't be asked about newer skills just now.</span>` : "";
+}
+
+function skillsSection(s: Snapshot, heading: "h1" | "h2" = "h2", now = Date.now()): string {
   if (!s.skills) return `<${heading}>Skills</${heading}><p class="s">This release carries none.</p>`;
   const state = skillsState(s);
   const { version, list } = s.skills;
@@ -191,6 +212,7 @@ function skillsSection(s: Snapshot, heading: "h1" | "h2" = "h2"): string {
   // In groups, in skill-groups.json's order, when the release has one: a group with none of its skills here is left
   // out, and a skill in no group comes last, under its own heading.
   const sub = heading === "h1" ? "h2" : "h3";
+  const upstream = upstreamLine(s, true, now);
   const groups = s.skills.groups?.map((g) => ({ ...g, skills: list.filter((k) => k.group === g.name) })).filter((g) => g.skills.length);
   const loose = list.filter((k) => !k.group);
   const body = groups
@@ -199,7 +221,7 @@ ${g.about ? `<p class="s">${esc(g.about)}</p>\n` : ""}${table(g.skills)}`), ...(
     : table(list);
   return `<${heading}>Skills <span class="s">${esc(versionLabel(version))}</span></${heading}>
 <p>${state} <span class="s">${list.length} skill${list.length === 1 ? "" : "s"}${groups ? ` in ${groups.length} group${groups.length === 1 ? "" : "s"}` : ""}, calling ${s.skills.tools_checked} tools across ${services} service${services === 1 ? "" : "s"}. Installed in a client, or read from this server's <code>list_skills</code> and <code>get_skill</code>.</span></p>
-${body}`;
+${upstream ? `<p class="upstream">${upstream}</p>\n` : ""}${body}`;
 }
 
 /** "Research aids" → "research-aids", for a heading's id. */
@@ -444,7 +466,7 @@ export function skillsPage(s: Snapshot | undefined, suite: string, options: Page
   const { lan = false, now = Date.now() } = options;
   if (!s) return waiting(suite, "Skills", "skills", lan);
   return `${top(`skills · ${s.suite} suite`, "skills", s, lan)}
-${skillsSection(s, "h1")}
+${skillsSection(s, "h1", now)}
 <p class="s">${polled(s.polled_at, now)}</p>
 </body></html>`;
 }
@@ -461,6 +483,13 @@ ${subscribersTable(s, now, false, "h1")}
 </body></html>`;
 }
 
+/** The card's word on the skills repository: only when it has something not served (a newer tag says so in the pill). */
+function upstreamCard(s: Snapshot): string {
+  const u = s.skills?.upstream;
+  const tagged = u?.latest_tag && u.latest_tag.ahead > 0 && u.latest_tag.name !== s.skills?.version.ref;
+  return u && !tagged && u.head && u.head.ahead > 0 ? `<span class="s">${upstreamLine(s, false, Date.now())}</span>` : "";
+}
+
 /** The overview's cards: one for each of the other tabs, its count and how it stands. */
 function tabCards(s: Snapshot): string {
   const card = (href: string, n: number | string, label: string, state: string) =>
@@ -470,7 +499,7 @@ function tabCards(s: Snapshot): string {
   const home = s.portals?.find((p) => p.skills);
   return `<div class="cards">
 ${card("/tools", s.tools_total, home ? `tools · ${sum(home.groups)} in the ${home.name} portal` : "tools", toolState)}
-${s.skills ? card("/skills", s.skills.names.length, `skills at ${s.skills.version.ref}`, skillsState(s)) : card("/skills", 0, "skills in this release", "")}
+${s.skills ? card("/skills", s.skills.names.length, `skills at ${s.skills.version.ref}`, [skillsState(s), upstreamCard(s)].filter(Boolean).join("<br>")) : card("/skills", 0, "skills in this release", "")}
 ${s.subscribers ? card("/subscribers", s.subscribers.items.length, "terminology subscribers", subscribersState(s)) : ""}
 </div>`;
 }
@@ -487,7 +516,7 @@ export function dashboardPage(s: Snapshot | undefined, suite: string, options: P
   const rest = admin
     ? `<p class="s">${s.tools_total} tools across the suite${budget}${s.services.some((v) => v.name === `${s.suite}-ops-mcp`) ? "" : `, counting this server's ${s.skills ? "four" : "two"}`}${portalsLine(s)}.</p>
 ${subscribersTable(s, now, admin)}
-${skillsSection(s)}`
+${skillsSection(s, "h2", now)}`
     : tabCards(s);
   return `${top(`${suite} ops${admin ? " admin" : ""}`, tab, s, lan || admin)}
 <h1>${esc(s.suite)} suite${admin ? " admin" : ""} ${overall}</h1>

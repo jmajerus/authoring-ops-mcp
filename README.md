@@ -142,7 +142,15 @@ reconnect.
 The server serves a copy of authoring-skills from `./skills` (`OPS_SKILLS`) and never fetches one at run time.
 `npm run skills` makes the copy at the ref the suite config pins; `--worktree` takes the checkout beside this
 one as it is, for development. The deploy makes it at the pinned ref, so that ref must exist in that checkout.
-To ship new skills, tag authoring-skills, change the ref in the suite config, and deploy.
+To ship new skills, tag authoring-skills, change the ref in the suite config, and deploy. The deploy fetches the
+checkout's tags when the pinned ref isn't there yet, and copies the skills in before running the tests, so they
+check what ships.
+
+The ref stays pinned, but the server asks GitHub hourly (or at once on a poll by hand) how the served commit stands
+against the skills repository: commits on its default branch not yet served, shown on the skills page and the
+overview's card but never a finding (work in progress), and its highest `vX.Y.Z` tag (tags, not GitHub Releases).
+A newer tag than the one served is drift, `skills:newer-tag`: bump `skills.ref` and deploy. `status` carries the
+same numbers under `skills.upstream`.
 
 The copy includes `tools-used.json`, the tools the skills call by service. Each poll compares it with what
 every service lists, so a renamed or retired tool shows up as a finding before a skill trips over it. Its

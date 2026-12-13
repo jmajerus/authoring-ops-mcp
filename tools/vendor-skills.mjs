@@ -32,7 +32,14 @@ export function vendorSkills({ ref, worktree = false, from, out = path.join(root
   } else {
     const wanted = ref ?? config.ref;
     let commit;
-    try { commit = git("rev-parse", "--verify", "--quiet", `${wanted}^{commit}`); } catch { throw new Error(`${config.repo} has no ref ${wanted} in ${checkout}. Tag it (git tag ${wanted}), fetch, or pass --ref.`); }
+    const resolve = () => { try { return git("rev-parse", "--verify", "--quiet", `${wanted}^{commit}`); } catch { return undefined; } };
+    commit = resolve();
+    // A tag made elsewhere and pushed: fetch the tags once, so bumping skills.ref needs no fetch by hand.
+    if (!commit) {
+      try { git("fetch", "--quiet", "--tags", "origin"); } catch { /* offline, or no origin: said below */ }
+      commit = resolve();
+    }
+    if (!commit) throw new Error(`${config.repo} has no ref ${wanted} in ${checkout}, even after fetching its tags. Tag it (git tag ${wanted}) and push, or pass --ref.`);
     temp = fs.mkdtempSync(path.join(os.tmpdir(), "skills-"));
     const tar = path.join(temp, "skills.tar");
     git("archive", "--format=tar", "-o", tar, commit);

@@ -126,10 +126,11 @@ ${WAIT_FOR_HEALTH}`);
 async function deploy({ skipTests, skipPortals }) {
   execFileSync("npm", ["run", "build"], { cwd: root, stdio: "inherit" });
   const before = await readDeployed();
-  if (!skipTests) execFileSync("npm", ["test"], { cwd: root, stdio: "inherit" });
-  // The skills at the ref the suite config pins, never the checkout's working files.
+  // The skills at the ref the suite config pins, never the checkout's working files. Copied in before the tests,
+  // so they check the skills this deploy ships (tools-used.json against the portal lists).
   const skills = vendorSkills();
   console.log(skills ? `skills: ${skills.skills.length} from ${skills.repo} at ${skills.ref} (${skills.commit.slice(0, 7)})` : "The suite config pins no skills.");
+  if (!skipTests) execFileSync("npm", ["test"], { cwd: root, stdio: "inherit" });
 
   const id = new Date().toISOString().replace(/[-:]/g, "").replace(/\..*/, "").replace("T", "-");
   const tarball = path.join(os.tmpdir(), `${NAME}-${id}.tgz`);

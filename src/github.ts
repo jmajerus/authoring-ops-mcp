@@ -104,3 +104,61 @@ export function forkLine(f: ForkState): string {
   const against = f.release ? f.release.tag : `${f.upstream}'s ${f.head!.branch}`;
   return `${c.ahead} ahead, ${c.behind} behind ${against}`;
 }
+
+/**
+ * How the skills this release serves stand against their repository on GitHub: commits on its default branch not
+ * yet served, and its highest vX.Y.Z tag. Tags, not releases: the skills repository tags without publishing
+ * GitHub Releases. The ref stays pinned in the suite config; this only says when there's something newer.
+ */
+export interface SkillsUpstream {
+  ok: boolean;
+  error?: string;
+  checked_at: string;
+  /** The default branch, with its commits not served (ahead) and served commits not on it (behind). */
+  head?: { branch: string } & Comparison;
+  /** The highest vX.Y.Z tag, with its commits not served (ahead) and served commits not in it (behind). */
+  latest_tag?: { name: string; commit: string } & Comparison;
+}
+
+/** "v1.2.3" as numbers, or undefined for anything else (pre-releases included). */
+const semver = (tag: string) => { const m = tag.match(/^v(\d+)\.(\d+)\.(\d+)$/); return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : undefined; };
+
+/** The highest vX.Y.Z tag in a GET /repos/{repo}/tags answer. */
+export function highestTag(tags: unknown): { name: string; commit: string } | undefined {
+  let best: { name: string; commit: string; v: number[] } | undefined;
+  for (const t of Array.isArray(tags) ? tags : []) {
+    if (!isObject(t) || typeof t.name !== "string" || !isObject(t.commit) || typeof t.commit.sha !== "string") continue;
+    const v = semver(t.name);
+    if (v && (!best || (v[0] - best.v[0] || v[1] - best.v[1] || v[2] - best.v[2]) > 0)) best = { name: t.name, commit: t.commit.sha, v };
+  }
+  return best && { name: best.name, commit: best.commit };
+}
+
+/**
+ * Compares the served skills' commit with the repository's default branch and highest tag. Skipped (undefined)
+ * without a repo and commit to compare. On failure the last numbers are kept, marked not ok.
+ */
+export async function probeSkillsUpstream(
+  version: { repo?: string; commit?: string }, get: GitHubGet, at: string, last?: SkillsUpstream,
+): Promise<SkillsUpstream | undefined> {
+  const { repo, commit } = version;
+  if (!repo || !commit) return undefined;
+  const compare = async (to: string): Promise<Comparison> => {
+    const c = await get(`/repos/${repo}/compare/${commit}...${ref(to)}`);
+    if (!isObject(c) || typeof c.ahead_by !== "number" || typeof c.behind_by !== "number") throw new Error(`GitHub can't compare the served skills (${commit.slice(0, 7)}) with ${to}`);
+    return { ahead: c.ahead_by, behind: c.behind_by };
+  };
+  try {
+    const [info, tags] = await Promise.all([get(`/repos/${repo}`), get(`/repos/${repo}/tags?per_page=100`)]);
+    if (!isObject(info) || typeof info.default_branch !== "string") throw new Error(`GitHub has no project ${repo}`);
+    const tag = highestTag(tags);
+    const [head, sinceTag] = await Promise.all([
+      compare(info.default_branch),
+      // The served commit is the tag's: nothing to ask.
+      tag ? (tag.commit === commit ? { ahead: 0, behind: 0 } : compare(tag.name)) : undefined,
+    ]);
+    return { ok: true, checked_at: at, head: { branch: info.default_branch, ...head }, ...(tag && sinceTag ? { latest_tag: { ...tag, ...sinceTag } } : {}) };
+  } catch (error) {
+    return { ok: false, error: (error as Error).message ?? String(error), checked_at: at, ...(last?.head ? { head: last.head } : {}), ...(last?.latest_tag ? { latest_tag: last.latest_tag } : {}) };
+  }
+}

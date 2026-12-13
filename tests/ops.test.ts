@@ -9,6 +9,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { describe, expect, it } from "vitest";
 import { gatusKey, parseConfig } from "../src/config.js";
 import { ago, dashboardPage, servicePage, skillsPage, subscribersPage, toolsPage } from "../src/dashboard.js";
+import { highestTag } from "../src/github.js";
 import { VERSION } from "../src/version.js";
 import { createServer, instructions, ownDescriptions, statusOf } from "../src/mcp.js";
 import { mentionedTools } from "../src/findings.js";
@@ -35,6 +36,9 @@ const config = parseConfig({
   checks: { url: "http://h/api/checks", owner: "me/h-mcp", worklist: "http://h/worklist" },
   guidance: ["Start a lookup at a-mcp."],
 });
+
+/** A pill as the pages draw it. */
+const pillHtml = (state: string, label: string) => `<span class="pill ${state}"><span class="dot"></span>${label}</span>`;
 
 /** A vendored skills folder: one skill calling a-mcp's `one` and naming `two_more`, with a shared file. */
 function skillsDir(toolsUsed: unknown = { "a-mcp": ["one"] }): string {
@@ -416,6 +420,70 @@ describe("skills", () => {
     expect(listed.groups).toEqual([{ name: "Writing", about: "Drafts a whole piece." }, { name: "Research aids" }]);
     expect(listed.skills.map((k: { name: string; group?: string }) => [k.name, k.group])).toEqual([["draft", "Writing"], ["survey", "Research aids"], ["polish", undefined]]);
     await client.close();
+  });
+
+  it("picks the highest vX.Y.Z tag, by number, past pre-releases and other names", () => {
+    const tag = (name: string, sha = name) => ({ name, commit: { sha } });
+    expect(highestTag([tag("v0.9.0"), tag("v0.10.0"), tag("v0.4.2"), tag("v1.0.0-rc.1"), tag("latest"), { name: "v9.9.9" }])).toEqual({ name: "v0.10.0", commit: "v0.10.0" });
+    expect(highestTag([])).toBeUndefined();
+    expect(highestTag({ message: "Not Found" })).toBeUndefined();
+  });
+
+  it("checks the skills repository hourly: newer commits on main are shown, a newer tag is a finding", async () => {
+    const served = "0123456789abcdef";
+    const { w, poller } = world(loadSkills(skillsDir()));
+    const tags = (...t: [string, string][]) => t.map(([name, sha]) => ({ name, commit: { sha } }));
+    Object.assign(w.github, {
+      "/repos/me/skills": { default_branch: "main" },
+      "/repos/me/skills/tags?per_page=100": tags(["v1.0.0", served], ["v0.9.0", "aaa"]),
+      [`/repos/me/skills/compare/${served}...main`]: { ahead_by: 0, behind_by: 0 },
+    });
+    const now = Date.parse("2026-11-16T12:00:00Z");
+    // Moving the clock an hour makes the subscriber quiet: only the skills' findings count here.
+    const skillFindings = (snap: typeof s) => snap.findings.filter((f) => f.id.startsWith("skills:"));
+
+    // Served commit is main's and the latest tag's: up to date, no finding, and no compare for the tag.
+    let s: Awaited<ReturnType<typeof poller.poll>> = await poller.poll();
+    expect(s.skills!.upstream).toEqual({ ok: true, checked_at: "2026-11-16T12:00:00.000Z", head: { branch: "main", ahead: 0, behind: 0 }, latest_tag: { name: "v1.0.0", commit: served, ahead: 0, behind: 0 } });
+    expect(skillFindings(s)).toEqual([]);
+    expect(skillsPage(s, "test", { now })).toContain(`<p class="upstream">Up to date with main</p>`);
+    expect(statusOf(s).skills).toMatchObject({ ref: "v1.0.0", upstream: { ok: true, latest_tag: "v1.0.0", tag_ahead: 0, branch: "main", branch_ahead: 0 } });
+
+    // Two commits on main, no newer tag: shown with a link, not a finding; asked again only after an hour.
+    w.github[`/repos/me/skills/compare/${served}...main`] = { ahead_by: 2, behind_by: 0 };
+    const calls = w.githubCalls;
+    w.tick(30);
+    expect((await poller.poll()).skills!.upstream!.head!.ahead).toBe(0);
+    expect(w.githubCalls).toBe(calls);
+    w.tick(31);
+    s = await poller.poll();
+    expect(skillFindings(s)).toEqual([]);
+    expect(skillsPage(s, "test", { now })).toContain(`<a href="https://github.com/me/skills/compare/${served}...main">2 commits on main not yet served</a>`);
+    expect(dashboardPage(s, "test", { now })).toContain(`<span class="s">2 commits on main not yet served</span>`);
+    expect(dashboardPage(s, "test", { now })).toContain("every tool they call is listed");
+
+    // GitHub down: the last numbers stand, marked, and nothing is raised for it.
+    w.github["/repos/me/skills"] = new Error("GitHub: HTTP 403");
+    s = await poller.poll(true);
+    expect(s.skills!.upstream).toMatchObject({ ok: false, error: "GitHub: HTTP 403", head: { ahead: 2 } });
+    expect(skillFindings(s)).toEqual([]);
+    expect(skillsPage(s, "test", { now })).toContain("2 commits on main not yet served</a> <span class=\"s\">(GitHub didn't answer");
+
+    // A newer tag, three commits on: drift, with a link to what it adds, and the pill says so.
+    w.github["/repos/me/skills"] = { default_branch: "main" };
+    w.github["/repos/me/skills/tags?per_page=100"] = tags(["v1.0.0", served], ["v1.1.0", "fedcba9876543210"]);
+    w.github[`/repos/me/skills/compare/${served}...v1.1.0`] = { ahead_by: 3, behind_by: 0 };
+    w.github[`/repos/me/skills/compare/${served}...main`] = { ahead_by: 4, behind_by: 0 };
+    s = await poller.poll(true);
+    expect(skillFindings(s)).toMatchObject([{
+      id: "skills:newer-tag", severity: "drift", fix: "test-ops-mcp (bump skills.ref to v1.1.0 and deploy)",
+      summary: "The skills repository has v1.1.0 (3 commits ahead of v1.0.0); bump skills.ref and deploy to serve it.",
+    }]);
+    const page = skillsPage(s, "test", { now });
+    expect(page).toContain(`<a href="https://github.com/me/skills/compare/${served}...v1.1.0">Newer tag v1.1.0 (3 commits ahead of v1.0.0)</a>`);
+    expect(page).toContain(pillHtml("stale", "v1.1.0 available"));
+    // The card's pill says it; the card adds no line of its own.
+    expect(dashboardPage(s, "test", { now })).not.toContain("not yet served");
   });
 
   it("watches tools the skills name without calling (named_only) for renames, without counting them as called", async () => {
