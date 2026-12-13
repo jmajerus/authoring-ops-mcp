@@ -3,7 +3,7 @@ import type { PortalsState } from "./portals.js";
 import type { ForkState, SkillsUpstream } from "./github.js";
 import type { ChecksState, HealthState, StatsState, SubscribersState, ToolsState } from "./probes.js";
 import { compareTags } from "./skill-tree.mjs";
-import type { SkillSet } from "./skills.js";
+import { type SkillSet, calledTools } from "./skills.js";
 import type { Store } from "./store.js";
 
 /**
@@ -216,6 +216,19 @@ function toolListFindings(config: SuiteConfig, portals: PortalConfig[], services
       }
     }
   }
+  // Tools called through another portal (extended) need to be in some portal's list, not in the skills' own.
+  if (skills?.toolsExtended) {
+    const skillsRepo = skills.version.repo ?? "the skills repository";
+    for (const [name, tools] of Object.entries(skills.toolsExtended)) {
+      if (name !== self && !services.some((s) => s.name === name)) continue; // skills:service says so already
+      for (const tool of tools.filter((t) => !sorted.has(`${name} ${t}`))) {
+        found.push({
+          id: `portal-list:skill-ext:${name}:${tool}`, severity: "drift", fix: `${repo} (portals); or ${skillsRepo}, if the skills shouldn't need it`,
+          summary: `The extended skills call ${name}'s ${tool}, which no portal's list has, so no session can reach it.`,
+        });
+      }
+    }
+  }
   return found;
 }
 
@@ -419,7 +432,8 @@ function skillFindings(config: SuiteConfig, services: ServiceState[], skills: Sk
     return [{ id: "skills:no-tool-list", severity: "drift", fix: repo, summary: `The skills at ${skills.version.ref} have no tools-used.json, so nothing checks that the tools they call still exist.` }];
   }
   const found: Candidate[] = [];
-  for (const [name, tools] of Object.entries(skills.toolsUsed)) {
+  // Called through the skills' portal or another (extended): a tool gone is a broken skill either way.
+  for (const [name, tools] of Object.entries(calledTools(skills))) {
     const service = services.find((s) => s.name === name);
     if (!service) {
       found.push({ id: `skills:service:${name}`, severity: "fail", fix: repo, summary: `The skills call tools on ${name}, which isn't a service in the ${config.suite} suite.` });
@@ -450,7 +464,7 @@ function skillFindings(config: SuiteConfig, services: ServiceState[], skills: Sk
   }
   // The other direction: a tool a skill names that tools-used.json leaves out, as called or as named only, is a
   // tool nothing watches. A name two services share is taken as covered when either lists it.
-  const covered = new Set([...Object.values(skills.toolsUsed).flat(), ...Object.values(skills.toolsNamed ?? {}).flat()]);
+  const covered = new Set([...Object.values(calledTools(skills)).flat(), ...Object.values(skills.toolsNamed ?? {}).flat()]);
   for (const service of services) {
     if (!service.tools?.ok) continue;
     for (const tool of skills.mentioned.filter((t) => service.tools!.names.includes(t) && !covered.has(t))) {

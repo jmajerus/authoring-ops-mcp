@@ -3,7 +3,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { type SuiteConfig, portalOf, skillsPortal } from "./config.js";
 import type { Poller, Snapshot } from "./poller.js";
-import { type SkillSet, SkillError, readSkillFile, versionLabel } from "./skills.js";
+import { type SkillSet, SkillError, extraPortals, readSkillFile, versionLabel } from "./skills.js";
 
 export { VERSION } from "./version.js";
 import { VERSION } from "./version.js";
@@ -39,7 +39,7 @@ export function ownDescriptions(config: SuiteConfig, skills: boolean): Record<st
     status: `Every service in the suite in one answer: up or down and since when, version, deployed branch and commit, how many tools it lists, and, for a service run from a fork, how far the fork is ahead of and behind upstream (checked hourly); each terminology subscriber's lag; the suite's tool total, and how many of those each portal's list holds; and each open finding in a line, with its severity and who owns the fix; ${named(config, "findings")} gives the detail. From the last poll, at most a minute or so old.`,
     findings: "What needs attention across the suite, worst and oldest first: services that are down, deployed from a branch, or deployed with uncommitted changes; subscribers behind or blocked on the terminology; tools the skills call that a service no longer lists, or that the skills' portal leaves out; tools in no portal's list yet; text in the skills' portal that names a tool only another portal has; and, with a Cloudflare token, a portal exposing what its list doesn't say; and one line for each cross-service check that isn't passing (the detail is at its link). Each has a severity (fail: wrong now; drift: healing or waiting for a person), who owns the fix, and when it was first seen.",
     ...(skills ? {
-      list_skills: `The skills written for the ${config.suite} suite, in groups (writing, research aids, and so on) when the skills have them: each one's name, its group, what it's for and when to use it, and its files. For a session with no skills installed; an installed copy is the one to use. Fetch one with ${named(config, "get_skill")}.`,
+      list_skills: `The skills written for the ${config.suite} suite, in groups (writing, research aids, and so on) when the skills have them: each one's name, its group, what it's for and when to use it, its files, and any other portal it needs (extra_portals: some of its tools are there, not here). For a session with no skills installed; an installed copy is the one to use. Fetch one with ${named(config, "get_skill")}.`,
       get_skill: "A skill's instructions (its SKILL.md), or another of its files, as text to follow. Read SKILL.md first; it says when to read the others. A skill may tell you to run a script: without a shell, say so and do the step it describes by hand, or skip it and tell the person what went unchecked.",
     } : {}),
   };
@@ -150,9 +150,12 @@ export function createServer(poller: Poller): McpServer {
       // In skill-groups.json's order, each with its group, when the release has one.
       const groupOf = (name: string) => skills.groups?.find((g) => g.skills.includes(name))?.name;
       const at = (name: string) => { const i = (skills.groups ?? []).flatMap((g) => g.skills).indexOf(name); return i < 0 ? Infinity : i; };
-      const listed = [...skills.skills].sort((a, b) => at(a.name) - at(b.name)).map(({ name, description, files }) => {
+      // A skill with tools in another portal says which, so a session with only the skills' portal knows up front.
+      const listed = [...skills.skills].sort((a, b) => at(a.name) - at(b.name)).map((skill) => {
+        const { name, description, files } = skill;
         const group = groupOf(name);
-        return { name, ...(group ? { group } : {}), description, files };
+        const extra = extraPortals(poller.config, skills, skill);
+        return { name, ...(group ? { group } : {}), description, ...(extra.length ? { extra_portals: extra } : {}), files };
       });
       const groups = skills.groups?.filter((g) => g.skills.some((k) => listed.some((l) => l.name === k)))
         .map(({ name, about }) => ({ name, ...(about ? { about } : {}) }));

@@ -20,9 +20,9 @@ import { readHealth } from "../src/probes.js";
 import { applyPortals, planPortals, syncServers } from "../src/portal-apply.js";
 import { type CloudflareGet, CloudflareError, matchServers } from "../src/portals.js";
 import { healthStatus, serveHttp } from "../src/server.js";
-import { copySkillTree } from "../src/skill-tree.mjs";
-import { LiveSkills, SyncError, fetchAndMaterializeTag, loadActiveSkills } from "../src/skills-sync.js";
-import { type SkillSet, describedServers, loadSkills, readSkillFile, skillSummary } from "../src/skills.js";
+import { copySkillTree, toolsUsedError } from "../src/skill-tree.mjs";
+import { LiveSkills, SyncError, fetchAndMaterializeTag, gateBasis, gateProblems, loadActiveSkills } from "../src/skills-sync.js";
+import { type SkillSet, calledTools, describedServers, loadSkills, readSkillFile, skillSummary } from "../src/skills.js";
 import { Store } from "../src/store.js";
 
 const config = parseConfig({
@@ -120,8 +120,12 @@ describe("config", () => {
     expect(shipped.subscribers?.lag_minutes).toBe(30);
     // A working session reaches every tool the skills call (the poll checks the vendored copy; this, the one in the repo).
     // named_only holds tools the skills name without calling: no session needs those.
-    const { named_only: _, ...used } = JSON.parse(fs.readFileSync("skills/tools-used.json", "utf8")) as Record<string, string[]>;
+    // extended holds tools the skills call through another portal: some portal must have each.
+    const { named_only: _, extended = {}, ...used } = JSON.parse(fs.readFileSync("skills/tools-used.json", "utf8")) as Record<string, string[]> & { extended?: Record<string, string[]> };
     for (const [service, tools] of Object.entries(used)) expect(shipped.portals?.find((p) => p.skills)?.groups.core[service]).toEqual(expect.arrayContaining(tools));
+    for (const [service, tools] of Object.entries(extended)) {
+      for (const tool of tools) expect(shipped.portals?.some((p) => Object.values(p.groups).some((g) => g[service]?.includes(tool))), `${service} ${tool}`).toBe(true);
+    }
     expect(shipped.services.find((s) => s.name === "zotero-mcp")!.fork).toMatchObject({ installed: { ssh: expect.stringMatching(/@/) }, deploy_command: expect.any(String) });
   });
   it("takes where to read a fork's installed commit, and refuses the old deploy block", () => {
@@ -1586,5 +1590,105 @@ describe("skills auto-sync", () => {
     // A download that fails is the network's fault, not the tag's: tried again later.
     const failing = (async () => new Response("no", { status: 502 })) as unknown as typeof fetch;
     expect(await fetchAndMaterializeTag("me/skills", "v0.5.3", "c053", liveDir, { fetch: failing }).catch((e: SyncError) => e.kind)).toBe("download");
+  });
+});
+
+describe("extended tools (called through another portal)", () => {
+  const OWN = ["status", "findings", "list_skills", "get_skill"];
+  /** a-mcp's `one` in the skills' portal, `two` in ext, and `three` (when given) wherever `threeIn` says. */
+  const suite = (threeIn?: "ext") => parseConfig({
+    suite: "test",
+    services: [{ name: "a-mcp", health: "http://a/health", mcp: "http://a/mcp", repo: "me/a-mcp" }],
+    portals: {
+      authoring: { skills: true, groups: { core: { "a-mcp": ["one"], "test-ops-mcp": OWN } } },
+      ext: { groups: { more: { "a-mcp": threeIn ? ["two", "three"] : ["two"] } } },
+    },
+    skills: { repo: "me/skills", ref: "v1.0.0" }, guidance: [],
+  });
+  /** One skill whose SKILL.md names `tools`, and a plain one; tools-used.json as given. */
+  const skills = (toolsUsed: unknown, tools = ["one", "two"]) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ops-ext-"));
+    for (const [name, names] of [["gather", tools], ["plain", ["one"]]] as const) {
+      fs.mkdirSync(path.join(dir, name));
+      fs.writeFileSync(path.join(dir, name, "SKILL.md"), `---\nname: ${name}\ndescription: ${name} things. Use when.\n---\n\nCall ${names.map((t) => `\`${t}\``).join(", ")}.\n`);
+    }
+    fs.writeFileSync(path.join(dir, "version.json"), JSON.stringify({ repo: "me/skills", ref: "v1.0.0", commit: "0123456" }));
+    fs.writeFileSync(path.join(dir, "tools-used.json"), JSON.stringify(toolsUsed));
+    return loadSkills(dir)!;
+  };
+  const polled = async (set: SkillSet, config = suite(), tools = ["one", "two"]) => {
+    const { w, poller } = world(set, undefined, config);
+    w.tools["http://a/mcp"] = tools;
+    return { poller, s: await poller.poll() };
+  };
+  const skillish = (s: { findings: { id: string }[] }) => ids(s).filter((id) => /^(skills|portal-list|tools):/.test(id));
+
+  it("an extended tool in another portal: no finding, passes the gate, and the skill says which portal", async () => {
+    const set = skills({ "a-mcp": ["one"], extended: { "a-mcp": ["two"] } });
+    expect(set.toolsExtended).toEqual({ "a-mcp": ["two"] });
+    expect(set.toolsUsed).toEqual({ "a-mcp": ["one"] });
+    const { poller, s } = await polled(set);
+    expect(skillish(s)).toEqual([]);
+    expect(gateProblems(suite(), s.services, set)).toEqual([]);
+    expect(s.skills?.tools_checked).toBe(2);
+    expect(s.skills?.list.find((k) => k.name === "gather")).toMatchObject({ services: ["a-mcp"], extra_portals: ["ext"] });
+    expect(s.skills?.list.find((k) => k.name === "plain")?.extra_portals).toBeUndefined();
+    expect(skillsPage(s, "test")).toContain("+ ext</span>");
+
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: "test", version: "1" });
+    await Promise.all([createServer(poller).connect(a), client.connect(b)]);
+    const listed = JSON.parse((await client.callTool({ name: "list_skills", arguments: {} }) as { content: { text: string }[] }).content[0].text);
+    await client.close();
+    expect(listed.skills.map((k: { name: string; extra_portals?: string[] }) => [k.name, k.extra_portals])).toEqual([["gather", ["ext"]], ["plain", undefined]]);
+    // The tools page marks it as one the skills call.
+    expect(toolsPage(s, "test", suite().portals, calledTools(set))).toContain('<code>two</code></td><td><span title="called by the skills">✓</span>');
+  });
+
+  it("an extended tool no portal has: a finding and a held-back tag, until a portal's list has it", async () => {
+    const set = skills({ "a-mcp": ["one"], extended: { "a-mcp": ["three"] } }, ["one", "three"]);
+    const { s } = await polled(set, suite(), ["one", "two", "three"]);
+    expect(s.findings.find((f) => f.id === "portal-list:skill-ext:a-mcp:three")).toMatchObject({
+      severity: "drift", fix: "test-ops-mcp (portals); or me/skills, if the skills shouldn't need it",
+      summary: "The extended skills call a-mcp's three, which no portal's list has, so no session can reach it.",
+    });
+    expect(ids(s)).not.toContain("portal-list:skill:a-mcp:three");
+    expect(gateProblems(suite(), s.services, set)).toEqual([{ reason: "no portal's list has a-mcp's three", fix: "test-ops-mcp (portals)" }]);
+    // Added to ext, not the skills' portal: the gate looks again (its basis moved), and passes.
+    expect(gateBasis(suite("ext"), s.services)).not.toBe(gateBasis(suite(), s.services));
+    expect(gateProblems(suite("ext"), s.services, set)).toEqual([]);
+    expect(skillish((await polled(set, suite("ext"), ["one", "two", "three"])).s)).toEqual([]);
+  });
+
+  it("an extended tool its service drops is a broken skill, and holds a tag back", async () => {
+    const set = skills({ "a-mcp": ["one"], extended: { "a-mcp": ["two", "nine"] } }, ["one", "two", "nine"]);
+    const { s } = await polled(set);
+    expect(s.findings.find((f) => f.id === "skills:missing:a-mcp:nine")).toMatchObject({ severity: "fail", summary: "a-mcp no longer lists nine, which the skills call." });
+    expect(s.skills?.list.find((k) => k.name === "gather")?.missing).toEqual(["a-mcp nine"]);
+    expect(gateProblems(suite(), s.services, set).map((p) => p.reason)).toContain("a-mcp doesn't list nine");
+    const unknown = skills({ "a-mcp": ["one"], extended: { "z-mcp": ["zed"] } }, ["one", "zed"]);
+    expect(ids((await polled(unknown)).s)).toContain("skills:service:z-mcp");
+    expect(gateProblems(suite(), s.services, unknown).map((p) => p.reason)).toContain("its extended skills call tools on z-mcp, which isn't a service in the test suite");
+  });
+
+  it("an extended tool a skill names is watched, not unwatched", async () => {
+    expect(ids((await polled(skills({ "a-mcp": ["one"], extended: { "a-mcp": ["two"] } }))).s)).not.toContain("skills:unwatched:a-mcp:two");
+    // Without it, the same skill's `two` is a tool nothing watches.
+    expect(ids((await polled(skills({ "a-mcp": ["one"] }))).s)).toContain("skills:unwatched:a-mcp:two");
+  });
+
+  it("without extended, nothing changes; and the file's shape is checked", async () => {
+    const set = skills({ "a-mcp": ["one"] }, ["one"]);
+    expect(set.toolsExtended).toBeUndefined();
+    expect(skills({ "a-mcp": ["one"], extended: {} }, ["one"]).toolsExtended).toBeUndefined();
+    const { s } = await polled(set);
+    expect(s.skills?.tools_checked).toBe(1);
+    expect(s.skills?.list.every((k) => !k.extra_portals)).toBe(true);
+    expect(toolsUsedError({ "a-mcp": ["one"], extended: { "a-mcp": ["two"] }, named_only: { "a-mcp": ["three"] } })).toBeUndefined();
+    expect(toolsUsedError({ extended: { "a-mcp": ["two"] } })).toBe("names no service");
+    expect(toolsUsedError({ "a-mcp": ["one"], extended: ["two"] })).toBe("extended must be { service: [tool, ...] }");
+    expect(toolsUsedError({ "a-mcp": ["one"], extended: { "a-mcp": "two" } })).toBe("extended.a-mcp must list tool names");
+    expect(toolsUsedError({ "a-mcp": ["one"], extended: { "a-mcp": ["one"] } })).toBe("has a-mcp's one twice (called and extended)");
+    expect(toolsUsedError({ "a-mcp": ["one"], extended: { "a-mcp": ["two"] }, named_only: { "a-mcp": ["two"] } })).toBe("has a-mcp's two twice (extended and named_only)");
   });
 });

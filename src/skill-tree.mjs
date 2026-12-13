@@ -77,24 +77,46 @@ export function copySkillTree(source, out) {
   return { skills, tools_used: toolsUsed };
 }
 
-/** @param {string} p */
+/** The sections of tools-used.json beside the services the skills call through their own portal. */
+const SECTIONS = ["extended", "named_only"];
+
 /**
  * What's wrong with tools-used.json's shape, or undefined: it must map at least one service to the names of the
- * tools the skills call, and may hold named_only, the same for tools they only name. Anything else would read as
- * an empty list, and a check against an empty list passes whatever the skills call.
+ * tools the skills call through their own portal, and may hold `extended`, the same for tools they call through
+ * another portal (added beside theirs), and `named_only`, for tools they only name. A tool is in one of the three.
+ * Anything else would read as an empty list, and a check against an empty list passes whatever the skills call.
  * @param {unknown} raw
  * @returns {string | undefined}
  */
 export function toolsUsedError(raw) {
+  /** @param {unknown} v @returns {v is Record<string, unknown>} */
   const isMap = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+  /** @param {unknown} v @returns {v is string[]} */
   const isNames = (v) => Array.isArray(v) && v.length > 0 && v.every((t) => typeof t === "string" && /^[a-z][a-z0-9_]*$/.test(t));
   if (!isMap(raw)) return "must be { service: [tool, ...] }";
-  const services = Object.entries(raw).filter(([k]) => k !== "named_only");
+  const services = Object.entries(raw).filter(([k]) => !SECTIONS.includes(k));
   if (!services.length) return "names no service";
-  for (const [service, tools] of services) if (!isNames(tools)) return `${service} must list tool names`;
-  if (raw.named_only !== undefined) {
-    if (!isMap(raw.named_only)) return "named_only must be { service: [tool, ...] }";
-    for (const [service, tools] of Object.entries(raw.named_only)) if (!isNames(tools)) return `named_only.${service} must list tool names`;
+  /** @type {Map<string, string>} where each service's tool was first seen */
+  const seen = new Map();
+  /** @param {string} where @param {[string, unknown][]} entries @returns {string | undefined} */
+  const check = (where, entries) => {
+    for (const [service, tools] of entries) {
+      if (!isNames(tools)) return `${where}${service} must list tool names`;
+      for (const tool of tools) {
+        const before = seen.get(`${service} ${tool}`);
+        if (before !== undefined) return `has ${service}'s ${tool} twice (${before || "called"} and ${where.slice(0, -1) || "called"})`;
+        seen.set(`${service} ${tool}`, where.slice(0, -1));
+      }
+    }
+    return undefined;
+  };
+  const wrong = check("", services);
+  if (wrong) return wrong;
+  for (const section of SECTIONS) {
+    if (raw[section] === undefined) continue;
+    if (!isMap(raw[section])) return `${section} must be { service: [tool, ...] }`;
+    const inner = check(`${section}.`, Object.entries(raw[section]));
+    if (inner) return inner;
   }
   return undefined;
 }

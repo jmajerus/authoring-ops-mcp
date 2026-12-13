@@ -40,9 +40,9 @@ uses that copy instead.
 | A deploy from a branch other than main, or from a checkout with uncommitted changes | drift | its `/health` (`deployed`) |
 | A terminology subscriber that is blocked, behind for too long, or gone quiet | fail / drift | terminology-mcp's subscriber registry |
 | A cross-service check with items waiting on the worklist: one line for each service whose data the fix changes, counting its items and linked to the worklist of just those (`?owner=`). From a feed without per-owner counts, one line a check, credited to the first service its fix names | as the check says | holdings-mcp's `/api/checks` |
-| A tool the skills call that its service no longer lists, or one they name that `tools-used.json` misses (as called or `named_only`) | fail / drift | the skills' `tools-used.json`, against each listing |
+| A tool the skills call that its service no longer lists (`extended` ones too), or one they name that `tools-used.json` misses (as called, `extended`, or `named_only`) | fail / drift | the skills' `tools-used.json`, against each listing |
 | More tools across the suite than `tool_budget`, when the suite config sets one | drift | the listings |
-| A tool the skills call that their portal leaves out; one a portal's list names that its service doesn't list; one a service lists that no portal has | drift | the skills' `tools-used.json` and the listings, against the suite config |
+| A tool the skills call that their portal leaves out (an `extended` one: that no portal has); one a portal's list names that its service doesn't list; one a service lists that no portal has | drift | the skills' `tools-used.json` and the listings, against the suite config |
 | A portal Cloudflare doesn't have, one exposing tools its list leaves out or leaving off tools it has, a server it links that the suite doesn't know, or Cloudflare's copy of a service's tools out of date | drift | Cloudflare's API, with a read-only token |
 | A service's numbers that can't be read for five minutes | drift | its `stats` source |
 | Commits on a fork's branch that the service doesn't run yet (after an hour), or a service running a commit that isn't on its branch | drift | GitHub, against the commit read from the service's server |
@@ -88,7 +88,7 @@ portals share no tools: a client adds a portal to get its tools, and never gets 
   `publishing` sends work out; `ops` runs the suite.
 
 A tool you keep adding `authoring-ext` for while writing belongs in `reading`. These are findings:
-- a tool the skills call that the skills' portal leaves out;
+- a tool the skills call that the skills' portal leaves out, or an `extended` one (below) that no portal's list has;
 - a tool a portal's list names that its service no longer lists;
 - a tool a service lists that no portal's list has, such as one a deploy added, until someone decides where it goes.
 - text in the skills' portal that names a tool only another portal has: a server's instructions, or the description
@@ -158,7 +158,7 @@ same numbers under `skills.upstream`. What happens with a newer tag depends on t
   `npm run skills` would (the same code: `src/skill-tree.mjs`, which refuses a link out of the tree or to a
   folder), and puts it through a safety gate: it must have skills and a `tools-used.json`, and every tool it calls
   must be listed by its service (by the last good listing, if the service is down) and be in the skills' portal's
-  list. A tag that passes is served at once (the pages, `/health`, and `list_skills` in that same poll); you only
+  list (an `extended` tool: in any portal's list). A tag that passes is served at once (the pages, `/health`, and `list_skills` in that same poll); you only
   touch this repository when a skill needs a tool added to a portal. A tag held back is `skills:sync-blocked`,
   naming the tools and who can add them; it isn't fetched again until a service's tools or the portal list change,
   or on **Poll now**. A download that fails is tried hourly, and is `skills:sync-failed` after two hours.
@@ -175,6 +175,13 @@ every service lists, so a renamed or retired tool shows up as a finding before a
 `named_only` (`{ "corpus-mcp": ["request_open_book"] }`) holds tools the skills name without calling, such as one
 they say is the owner's to use: those are watched for renames too (drift, since only the text goes wrong), but no
 skill needs them, so the skills' portal needn't have them.
+
+Its `extended` (`{ "zotero-mcp": ["zotero_get_collections"] }`) holds tools the skills call through another portal,
+one a client adds beside the skills' (`authoring-ext`), so they needn't all crowd into `authoring`. They're checked
+like the rest (a tool its service drops is a broken skill, `skills:missing`), but only need to be in some portal's
+list: one in none is `portal-list:skill-ext`. A skill whose `SKILL.md` names one carries the portal it's in, as
+`+ authoring-ext` on the skills page and `extra_portals` in `list_skills`, so a session with only `authoring` knows
+before it starts. A tool is in one section only: called, `extended`, or `named_only`.
 
 The copy also includes `skill-groups.json`, when the ref has one: the skills in named groups (`{ "groups": [{
 "name": "Writing", "about": "...", "skills": ["portal-article", ...] }] }`), in the order they're shown. The skills

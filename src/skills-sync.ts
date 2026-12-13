@@ -109,7 +109,8 @@ export interface GateProblem { reason: string; fix: string }
 
 /**
  * What would break if `candidate` were served now: no skills, no tools-used.json, a service the suite doesn't
- * have, a tool a service doesn't list, or a tool the skills' portal leaves out. A service's last good listing
+ * have, a tool a service doesn't list, a tool the skills' portal leaves out, or an extended tool (called through
+ * another portal) that no portal's list has. A service's last good listing
  * counts while it's down, so a tag that calls a missing tool can't slip through then; a service never listed
  * is passed over. Empty: safe to serve.
  */
@@ -134,6 +135,20 @@ export function gateProblems(config: SuiteConfig, services: ServiceState[], cand
     const left = inHome ? tools.filter((t) => !missing.includes(t) && !inHome[name]?.includes(t)) : [];
     if (left.length) problems.push({ reason: `the ${home!.name} portal's list leaves out ${name}'s ${left.join(", ")}`, fix: `${repo} (portals.${home!.name})` });
   }
+  // Called through another portal (extended): listed by the service, and in some portal's list, whichever.
+  const inAny = config.portals ? mergeToolGroups(Object.fromEntries(config.portals.map((p) => [p.name, mergeToolGroups(p.groups)]))) : undefined;
+  for (const [name, tools] of Object.entries(candidate.toolsExtended ?? {})) {
+    const service = services.find((s) => s.name === name);
+    if (!service && name !== self) {
+      problems.push({ reason: `its extended skills call tools on ${name}, which isn't a service in the ${config.suite} suite`, fix: skillsRepo });
+      continue;
+    }
+    const listed = service ? (service.tools?.ok || service.tools?.ok_at ? service.tools.names : undefined) : ownToolNames(candidate);
+    const missing = listed ? tools.filter((t) => !listed.includes(t)) : [];
+    if (missing.length) problems.push({ reason: `${name} doesn't list ${missing.join(", ")}`, fix: `${config.services.find((s) => s.name === name)?.repo ?? name}; or ${skillsRepo}` });
+    const nowhere = inAny ? tools.filter((t) => !missing.includes(t) && !inAny[name]?.includes(t)) : [];
+    if (nowhere.length) problems.push({ reason: `no portal's list has ${name}'s ${nowhere.join(", ")}`, fix: `${repo} (portals)` });
+  }
   return problems;
 }
 
@@ -143,13 +158,14 @@ export function checkCandidateSkills(config: SuiteConfig, services: ServiceState
 }
 
 /**
- * What the gate's answer rests on: each service's last good listing and the skills' portal list. A tag held back
+ * What the gate's answer rests on: each service's last good listing and the portals' lists. A tag held back
  * is checked again when this changes (a service deployed with the tool, the portal list given it).
  */
 export function gateBasis(config: SuiteConfig, services: ServiceState[]): string {
   const listings = services.map((s) => [s.name, s.tools?.ok || s.tools?.ok_at ? [...s.tools.names].sort() : null]);
-  const home = skillsPortal(config);
-  return createHash("sha256").update(JSON.stringify([listings, home ? mergeToolGroups(home.groups) : null])).digest("hex").slice(0, 16);
+  // Every portal: an extended tool held back for want of a list passes once any portal's list has it.
+  const portals = config.portals?.map((p) => [p.name, p.skills, mergeToolGroups(p.groups)]) ?? null;
+  return createHash("sha256").update(JSON.stringify([listings, portals])).digest("hex").slice(0, 16);
 }
 
 export interface SyncRequest { repo: string; tag: string; commit: string; at: string }
