@@ -140,6 +140,23 @@ export class Poller {
     this.cloudflare = deps.cloudflare;
   }
 
+  /** The last poll by hand (Poll now, POST /api/poll): when, how long it took, and the findings it opened and closed. */
+  lastByHand: { at: string; took_ms: number; opened: Finding[]; closed: Finding[] } | undefined;
+
+  /** A poll by hand: everything read afresh (relist), and what it changed kept in lastByHand for the admin page. */
+  async pollByHand(): Promise<Snapshot> {
+    const before = this.snapshot?.findings ?? [];
+    const started = Date.now();
+    const s = await this.poll(true);
+    const ids = (fs: Finding[]) => new Set(fs.map((f) => f.id));
+    const was = ids(before), now = ids(s.findings);
+    this.lastByHand = {
+      at: s.polled_at, took_ms: Date.now() - started,
+      opened: s.findings.filter((f) => !was.has(f.id)), closed: before.filter((f) => !now.has(f.id)),
+    };
+    return s;
+  }
+
   /**
    * Polls now. Calls made while a poll is running share it. `relist` lists every service's tools afresh, for a
    * poll by hand (after a deploy, say); while another poll is running, it waits for that one and polls again.

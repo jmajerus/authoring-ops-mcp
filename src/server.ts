@@ -101,20 +101,20 @@ export function serveHttp(poller: Poller, options: ServeOptions): Promise<http.S
           if (req.method !== "POST") return void res.writeHead(405, { allow: "POST" }).end();
           // Only from the admin page itself, not a form on some other site the browser has open.
           if (!fromThisSite(req, true)) return void res.writeHead(403).end();
-          await poller.poll(true);
+          await poller.pollByHand();
           return void res.writeHead(303, { location: "/admin" }).end();
         }
         if (url.pathname === "/api/poll") {
           if (req.method !== "POST") return void res.writeHead(405, { ...json, allow: "POST" }).end(JSON.stringify({ error: "POST to poll." }));
           // For curl and scripts; a page on another site can't use it in place of /admin/poll.
           if (!fromThisSite(req, false)) return void res.writeHead(403, json).end(JSON.stringify({ error: "Not from this site." }));
-          return void res.writeHead(200, json).end(JSON.stringify(await poller.poll(true)));
+          return void res.writeHead(200, json).end(JSON.stringify(await poller.pollByHand()));
         }
         if (req.method !== "GET" && req.method !== "HEAD") return void res.writeHead(405, { allow: "GET, HEAD" }).end();
         const send = (type: string, body: string) => void res.writeHead(200, { "content-type": type, "cache-control": "no-store" }).end(req.method === "HEAD" ? undefined : body);
         if (url.pathname === "/health") return send("application/json", JSON.stringify(healthStatus(poller, options.stateDir)));
         if (url.pathname === "/api/status") return send("application/json", JSON.stringify(poller.snapshot ?? null));
-        if (url.pathname === "/admin") return send("text/html; charset=utf-8", dashboardPage(poller.snapshot, poller.config.suite, { admin: true, worklist: poller.config.checks?.worklist }));
+        if (url.pathname === "/admin") return send("text/html; charset=utf-8", dashboardPage(poller.snapshot, poller.config.suite, { admin: true, worklist: poller.config.checks?.worklist, byHand: poller.lastByHand }));
         return void res.writeHead(404).end();
       }
       if (req.method === "OPTIONS") return void res.writeHead(204).end();

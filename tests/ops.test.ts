@@ -960,6 +960,10 @@ describe("the server", () => {
       const posted = await fetch(`${base}/admin/poll`, { method: "POST", headers: { origin: base }, redirect: "manual" });
       expect([posted.status, posted.headers.get("location")]).toEqual([303, "/admin"]);
       expect(poller.snapshot!.polled_at).not.toBe(polled);
+      // The admin page says what the button does, and what the last click found.
+      const after = await (await fetch(`${base}/admin`)).text();
+      expect(after).toContain("It only reads: no service is changed.");
+      expect(after).toMatch(/Last polled by hand <span title="[^"]+">[^<]+<\/span> ago \(took [^)]+\): no finding opened or closed\./);
       expect((await fetch(`${base}/admin/poll`, { method: "POST", headers: { "cf-ray": "x" } })).status).toBe(401);
     } finally {
       server.close();
@@ -1007,6 +1011,24 @@ describe("the server", () => {
     } finally {
       server.close();
     }
+  });
+
+  it("keeps what a poll by hand opened and closed, for the admin page", async () => {
+    const { w, poller } = world();
+    await poller.poll();
+    expect(poller.lastByHand).toBeUndefined();
+    w.tools["http://a/mcp"] = new Error("HTTP 500");
+    w.tick(1);
+    await poller.pollByHand();
+    expect(poller.lastByHand).toMatchObject({ at: "2026-11-16T12:01:00.000Z", opened: [{ id: "mcp:a-mcp" }], closed: [] });
+    const now = Date.parse("2026-11-16T12:03:00Z");
+    const page = dashboardPage(poller.snapshot, "test", { admin: true, byHand: poller.lastByHand, now });
+    expect(page).toContain("1 finding opened.</p>\n<p class=\"s\">Opened:</p><ul class=\"s\"><li>");
+    w.tools["http://a/mcp"] = ["one", "two"];
+    w.tick(1);
+    await poller.pollByHand();
+    expect(poller.lastByHand).toMatchObject({ opened: [], closed: [{ id: "mcp:a-mcp" }] });
+    expect(dashboardPage(poller.snapshot, "test", { admin: true, byHand: poller.lastByHand, now })).toContain("1 finding closed.");
   });
 
   it("checks a fork against upstream hourly, and keeps the last numbers when GitHub doesn't answer", async () => {

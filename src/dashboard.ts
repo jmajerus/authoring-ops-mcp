@@ -227,15 +227,31 @@ ${upstream ? `<p class="upstream">${upstream}</p>\n` : ""}${body}`;
 /** "Research aids" → "research-aids", for a heading's id. */
 const anchor = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 
+/** The last poll by hand, as the poller keeps it. */
+export interface ByHand { at: string; took_ms: number; opened: Finding[]; closed: Finding[] }
+
+/** What the last Poll now found, under the button: so a click that changed nothing on the page still says so. */
+function byHandLine(b: ByHand | undefined, now: number): string {
+  if (!b) return "";
+  const list = (fs: Finding[]) => `<ul class="s">${fs.map((f) => `<li>${esc(f.summary)}</li>`).join("")}</ul>`;
+  const took = b.took_ms < 1000 ? "under a second" : `${Math.round(b.took_ms / 1000)} s`;
+  const head = `Last polled by hand ${time(b.at, now)} ago (took ${esc(took)}): `;
+  if (!b.opened.length && !b.closed.length) return `<p class="s">${head}no finding opened or closed.</p>`;
+  const n = (k: number, what: string) => `${k} finding${k === 1 ? "" : "s"} ${what}`;
+  return `<p class="s">${head}${[b.opened.length ? n(b.opened.length, "opened") : "", b.closed.length ? n(b.closed.length, "closed") : ""].filter(Boolean).join(", ")}.</p>
+${b.opened.length ? `<p class="s">Opened:</p>${list(b.opened)}` : ""}${b.closed.length ? `<p class="s">Closed:</p>${list(b.closed)}` : ""}`;
+}
+
 /** The admin page's own section: where the fixes are made, and polling now. */
-function adminSection(s: Snapshot, worklist: string | undefined): string {
+function adminSection(s: Snapshot, worklist: string | undefined, byHand?: ByHand, now = Date.now()): string {
   const links = [
     worklist ? `<li>${link(worklist, "Cross-service worklist")} <span class="s">holdings-mcp: dismiss or restore a finding</span></li>` : "",
     ...s.services.filter((v) => v.admin).map((v) => `<li>${link(v.admin, `${v.name} admin`)}</li>`),
     s.portal ? `<li>${link(site(s.portal), "The portal")}</li>` : "",
   ].filter(Boolean).join("\n");
   return `<h2>Admin</h2>
-<form method="post" action="/admin/poll"><button type="submit">Poll now</button> <span class="s">Reads the suite again; changes nothing.</span></form>
+<form method="post" action="/admin/poll"><button type="submit">Poll now</button> <span class="s">Checks everything at once (each service, its tool list, GitHub, and Cloudflare) instead of at each one's next scheduled time. It only reads: no service is changed.</span></form>
+${byHandLine(byHand, now)}
 ${links ? `<ul>${links}</ul>` : ""}`;
 }
 
@@ -504,7 +520,7 @@ ${s.subscribers ? card("/subscribers", s.subscribers.items.length, "terminology 
 </div>`;
 }
 
-export function dashboardPage(s: Snapshot | undefined, suite: string, options: PageOptions & { worklist?: string } = {}): string {
+export function dashboardPage(s: Snapshot | undefined, suite: string, options: PageOptions & { worklist?: string; byHand?: ByHand } = {}): string {
   const { admin = false, lan = false, now = Date.now() } = options;
   const tab: Tab = admin ? "admin" : "overview";
   if (!s) return `${top(`${suite} ops${admin ? " admin" : ""}`, tab, undefined, lan || admin)}<h1>${esc(suite)} suite</h1><p class="s">The first poll is still running. This page reloads by itself.</p></body></html>`;
@@ -522,7 +538,7 @@ ${skillsSection(s, "h2", now)}`
 <h1>${esc(s.suite)} suite${admin ? " admin" : ""} ${overall}</h1>
 <p class="s">${polled(s.polled_at, now)} Reloads every minute.</p>
 ${portalsAbout(s, lan || admin)}
-${admin ? adminSection(s, options.worklist) : ""}
+${admin ? adminSection(s, options.worklist, options.byHand, now) : ""}
 <h2>Services</h2>
 ${servicesTable(s, now, admin, lan)}
 ${s.uptime && (lan || admin) ? `<p class="s">Response times and alerts: ${link(s.uptime, "Gatus")}, which checks each service's <code>/health</code> every minute; a service's 24h badge opens its history.</p>` : ""}
