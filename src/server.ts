@@ -9,6 +9,7 @@ import { FAVICON } from "./favicon.js";
 import { AccessError, authorizeRequest, isPublicPath, requestAccessConfig, type RequestAccessConfig } from "./http-access.js";
 import { VERSION, createServer } from "./mcp.js";
 import type { Poller } from "./poller.js";
+import { calledTools } from "./skills.js";
 
 /**
  * Streamable HTTP at /mcp (stateless: a fresh server per request, JSON responses), on holdings-mcp's pattern.
@@ -76,7 +77,7 @@ export function serveHttp(poller: Poller, options: ServeOptions): Promise<http.S
       const lan = via === "lan";
       const tabPages: Record<string, () => string | undefined> = {
         "/": () => dashboardPage(poller.snapshot, poller.config.suite, { lan }),
-        "/tools": () => toolsPage(poller.snapshot, poller.config.suite, poller.config.portals, poller.skills?.toolsUsed, { lan }),
+        "/tools": () => toolsPage(poller.snapshot, poller.config.suite, poller.config.portals, calledTools(poller.skills), { lan }),
         "/skills": () => skillsPage(poller.snapshot, poller.config.suite, { lan }),
         "/subscribers": () => subscribersPage(poller.snapshot, poller.config.suite, { lan }),
       };
@@ -91,7 +92,7 @@ export function serveHttp(poller: Poller, options: ServeOptions): Promise<http.S
         if (req.method !== "GET" && req.method !== "HEAD") return void res.writeHead(405, { allow: "GET, HEAD" }).end();
         let name: string;
         try { name = decodeURIComponent(url.pathname.slice("/services/".length)); } catch { return void res.writeHead(404).end(); }
-        const page = poller.snapshot && servicePage(poller.snapshot, name, poller.skills?.toolsUsed?.[name], Date.now(), lan);
+        const page = poller.snapshot && servicePage(poller.snapshot, name, calledTools(poller.skills)[name], Date.now(), lan);
         if (!page) return void res.writeHead(404, { "content-type": "text/plain; charset=utf-8" }).end("No such service in this suite, or no poll yet.");
         return void res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }).end(req.method === "HEAD" ? undefined : page);
       }

@@ -8,7 +8,7 @@ import { type ForkState, type GitHubGet, type Installed, type SkillsUpstream, gi
 import { type ReadInstalled, sshInstalled } from "./installed.js";
 import { instructionsFor, ownDescriptions } from "./mcp.js";
 import { type CloudflareGet, type PortalsState, readPortals } from "./portals.js";
-import { type SkillSet, type SkillsVersion, describedServers, skillSummary } from "./skills.js";
+import { type SkillSet, type SkillsVersion, calledTools, describedServers, extraPortals, skillSummary } from "./skills.js";
 import { type LiveSkills, type SyncSkills, gateBasis, gateProblems } from "./skills-sync.js";
 import { compareTags } from "./skill-tree.mjs";
 import type { SkillsSyncData, Store } from "./store.js";
@@ -43,17 +43,18 @@ export interface Snapshot {
 /** One portal, for the pages: what its list holds, and what Cloudflare said of it. */
 export interface PortalRow { name: string; hostname?: string; skills: boolean; groups: Record<string, number>; found?: boolean }
 
-/** One skill, for the pages: what it does, the services whose tools it calls, and any of those tools now gone. */
-export interface SkillRow { name: string; summary: string; services: string[]; missing: string[]; group?: string }
+/** One skill, for the pages: what it does, the services whose tools it calls, and any of those tools now gone; and
+ *  the portals besides the skills' own it needs, for its extended tools. */
+export interface SkillRow { name: string; summary: string; services: string[]; missing: string[]; group?: string; extra_portals?: string[] }
 
 /**
  * Which services each skill works through: those its description names ("… MCP servers (holdings, corpus)"),
- * else those whose tools (by tools-used.json) its own SKILL.md names; the references every skill carries name
+ * else those whose tools (by tools-used.json, extended included) its own SKILL.md names; the references every skill carries name
  * them all. A tool is missing when any file of the skill names it and a listing that answered lacks it, as the
  * findings count it.
  */
-export function skillRows(skills: SkillSet, services: ServiceState[]): SkillRow[] {
-  const used = Object.entries(skills.toolsUsed ?? {});
+export function skillRows(skills: SkillSet, services: ServiceState[], config?: SuiteConfig): SkillRow[] {
+  const used = Object.entries(calledTools(skills));
   const known = new Set([...used.map(([s]) => s), ...services.map((s) => s.name)]);
   const resolve = (n: string) => [n, `${n}-mcp`].find((x) => known.has(x));
   return skills.skills.map((skill) => {
@@ -64,7 +65,11 @@ export function skillRows(skills: SkillSet, services: ServiceState[]): SkillRow[
       return listing?.ok ? tools.filter((t) => skill.mentioned.includes(t) && !listing.names.includes(t)).map((t) => `${service} ${t}`) : [];
     });
     const group = skills.groups?.find((g) => g.skills.includes(skill.name))?.name;
-    return { name: skill.name, summary: skillSummary(skill.description), services: described.length ? described : called, missing, ...(group ? { group } : {}) };
+    const extra = config ? extraPortals(config, skills, skill) : [];
+    return {
+      name: skill.name, summary: skillSummary(skill.description), services: described.length ? described : called, missing,
+      ...(group ? { group } : {}), ...(extra.length ? { extra_portals: extra } : {}),
+    };
   }).sort((a, b) => rank(skills, a.name) - rank(skills, b.name));
 }
 
@@ -254,8 +259,8 @@ export class Poller {
       ...(portals ? { portals_read: { ok: portals.ok, checked_at: portals.checked_at } } : {}),
       ...(this.skills ? { skills: {
         version: this.skills.version, names: this.skills.skills.map((s) => s.name),
-        tools_checked: Object.values(this.skills.toolsUsed ?? {}).flat().length,
-        list: skillRows(this.skills, services),
+        tools_checked: Object.values(calledTools(this.skills)).flat().length,
+        list: skillRows(this.skills, services, config),
         ...(this.skills.groups ? { groups: this.skills.groups.map(({ name, about }) => ({ name, ...(about ? { about } : {}) })) } : {}),
         ...(upstream ? { upstream } : {}),
         ...(config.skills?.auto_sync ? { sync: this.syncView() } : {}),

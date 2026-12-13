@@ -216,7 +216,7 @@ function skillsSection(s: Snapshot, heading: "h1" | "h2" = "h2", now = Date.now(
     return href ? `<a href="${esc(href)}">${esc(name.replace(/-mcp$/, ""))}</a>` : esc(name.replace(/-mcp$/, ""));
   };
   const rows = (skills: typeof list) => skills.map((k) => `<tr><td>${at ? link(`${at}/${encodeURIComponent(k.name)}`, k.name) : esc(k.name)}</td><td class="w">${esc(k.summary)}</td>
-<td class="w">${k.services.map(service).join(", ")}</td><td>${k.missing.length ? pill("down", `${k.missing.length} gone`) : pill("up", "ok")}</td></tr>`).join("\n");
+<td class="w">${k.services.map(service).join(", ")}${k.extra_portals ? ` <span class="s" title="Some of its tools are in another portal, added beside this one">+ ${esc(k.extra_portals.join(", "))}</span>` : ""}</td><td>${k.missing.length ? pill("down", `${k.missing.length} gone`) : pill("up", "ok")}</td></tr>`).join("\n");
   const table = (skills: typeof list) => `<div class="wrap"><table><thead><tr><th>Skill</th><th>What it does</th><th>Calls</th><th></th></tr></thead><tbody>${rows(skills)}</tbody></table></div>`;
   const services = new Set(list.flatMap((k) => k.services)).size;
   // In groups, in skill-groups.json's order, when the release has one: a group with none of its skills here is left
