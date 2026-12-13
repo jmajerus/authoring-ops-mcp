@@ -1024,6 +1024,10 @@ describe("the server", () => {
     const now = Date.parse("2026-11-16T12:03:00Z");
     const page = dashboardPage(poller.snapshot, "test", { admin: true, byHand: poller.lastByHand, now });
     expect(page).toContain("1 finding opened.</p>\n<p class=\"s\">Opened:</p><ul class=\"s\"><li>");
+    expect(page).toMatch(/Last polled by hand <span title="[^"]+">2 min<\/span> ago \(took/);
+    // Under a minute: "just now", with no "ago" after it.
+    expect(dashboardPage(poller.snapshot, "test", { admin: true, byHand: poller.lastByHand, now: Date.parse("2026-11-16T12:01:20Z") }))
+      .toMatch(/Last polled by hand <span title="[^"]+">just now<\/span> \(took/);
     w.tools["http://a/mcp"] = ["one", "two"];
     w.tick(1);
     await poller.pollByHand();

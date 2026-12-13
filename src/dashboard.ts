@@ -50,8 +50,10 @@ const portalsAbout = (s: Snapshot, inside: boolean) => {
   return `<p class="s">Portals: ${named.map((p) => `<strong>${esc(p.name)}</strong> at <code>${esc(`https://${p.hostname}/mcp`)}</code>${role(p)}`).join("; ")}.</p>`;
 };
 /** "Polled 3 min ago.", or "Polled just now." */
-const polled = (iso: string, now: number) => `Polled ${time(iso, now)}${ago(iso, now) === "just now" ? "" : " ago"}.`;
+const polled = (iso: string, now: number) => `Polled ${since(iso, now)}.`;
 const time = (iso: string | null | undefined, now: number) => (iso ? `<span title="${esc(iso)}">${esc(ago(iso, now))}</span>` : "");
+/** "5 min ago", or "just now" with no "ago" after it. */
+const since = (iso: string | null | undefined, now: number) => (iso ? `${time(iso, now)}${ago(iso, now) === "just now" ? "" : " ago"}` : "");
 
 const STYLE = `:root{color-scheme:light dark;--border:#8884;--surface:#8881;--mut:#777;--ok:#1a7f37;--warn:#9a6700;--danger:#b3261e}
 @media (prefers-color-scheme:dark){:root{--mut:#999;--ok:#3fb950;--warn:#d29922;--danger:#f85149}}
@@ -190,7 +192,7 @@ function upstreamLine(s: Snapshot, links: boolean, now: number): string {
     : u.head && u.head.ahead > 0 ? to(u.head.branch, `${commits(u.head.ahead)} on ${u.head.branch} not yet served`)
     : u.head ? esc(`Up to date with ${u.head.branch}`) : "";
   if (u.ok) return line;
-  const why = links ? ` <span class="s">(GitHub didn't answer ${time(u.checked_at, now)} ago${line ? "; this is from the last check that did" : ""})</span>` : "";
+  const why = links ? ` <span class="s">(GitHub didn't answer ${since(u.checked_at, now)}${line ? "; this is from the last check that did" : ""})</span>` : "";
   return line ? `${line}${why}` : links ? `<span class="s">GitHub can't be asked about newer skills just now.</span>` : "";
 }
 
@@ -235,7 +237,7 @@ function byHandLine(b: ByHand | undefined, now: number): string {
   if (!b) return "";
   const list = (fs: Finding[]) => `<ul class="s">${fs.map((f) => `<li>${esc(f.summary)}</li>`).join("")}</ul>`;
   const took = b.took_ms < 1000 ? "under a second" : `${Math.round(b.took_ms / 1000)} s`;
-  const head = `Last polled by hand ${time(b.at, now)} ago (took ${esc(took)}): `;
+  const head = `Last polled by hand ${since(b.at, now)} (took ${esc(took)}): `;
   if (!b.opened.length && !b.closed.length) return `<p class="s">${head}no finding opened or closed.</p>`;
   const n = (k: number, what: string) => `${k} finding${k === 1 ? "" : "s"} ${what}`;
   return `<p class="s">${head}${[b.opened.length ? n(b.opened.length, "opened") : "", b.closed.length ? n(b.closed.length, "closed") : ""].filter(Boolean).join(", ")}.</p>
@@ -273,11 +275,11 @@ function statsSection(st: StatsState, owner: string | undefined, now: number): s
     return `${many ? `<h3>${esc(libraryName(l.library))}</h3>` : ""}
 <div class="cards">${card(l.items, "items")}${card(l.collections, "collections")}${card(l.notes, "notes")}${card(l.attachments, "attachments")}</div>
 ${shown.length ? `<p class="s">${shown.join(" · ")}${rest ? ` · other ${num(rest)}` : ""}</p>` : ""}
-<p class="s">${[l.trashed ? `${num(l.trashed)} in the trash` : "", l.searches ? `${num(l.searches)} saved search${l.searches === 1 ? "" : "es"}` : "", l.synced_at ? `synced ${time(l.synced_at, now)} ago` : ""].filter(Boolean).join(" · ")}</p>`;
+<p class="s">${[l.trashed ? `${num(l.trashed)} in the trash` : "", l.searches ? `${num(l.searches)} saved search${l.searches === 1 ? "" : "es"}` : "", l.synced_at ? `synced ${since(l.synced_at, now)}` : ""].filter(Boolean).join(" · ")}</p>`;
   }).join("\n");
   return `<h2>Library${many ? "" : ` <span class="s">${esc(libraryName(st.libraries[0].library))}</span>`}</h2>
 ${libs}
-<p class="s">From ${esc(owner ?? "another service")}'s mirror of Zotero${st.ok ? "" : `; it isn't answering just now, so these are from ${time(st.ok_at, now)} ago`}.</p>`;
+<p class="s">From ${esc(owner ?? "another service")}'s mirror of Zotero${st.ok ? "" : `; it isn't answering just now, so these are from ${since(st.ok_at, now)}`}.</p>`;
 }
 
 /** Which fork a service runs, and how far it is from upstream's latest release and default branch. */
@@ -288,19 +290,19 @@ function forkSection(f: ForkState, running: string | undefined, now: number): st
   const commit = f.installed?.commit;
   const runningRef = commit ?? `${owner}:${name}:${encodeURIComponent(f.branch)}`;
   const lines = [
-    f.release ? `<li>Against upstream's latest release, ${link(gh(f.upstream, `/releases/tag/${encodeURIComponent(f.release.tag)}`), f.release.tag)}${f.release.at ? ` <span class="s">(${time(f.release.at, now)} ago)</span>` : ""}: ${count(f.release)}.</li>` : "",
+    f.release ? `<li>Against upstream's latest release, ${link(gh(f.upstream, `/releases/tag/${encodeURIComponent(f.release.tag)}`), f.release.tag)}${f.release.at ? ` <span class="s">(${since(f.release.at, now)})</span>` : ""}: ${count(f.release)}.</li>` : "",
     f.head ? `<li>Against upstream's ${esc(f.head.branch)}: ${link(gh(f.upstream, `/compare/${encodeURIComponent(f.head.branch)}...${runningRef}`), count(f.head))}.</li>` : "",
     commit && f.undeployed ? `<li>${f.undeployed.ahead ? link(gh(f.repo, `/compare/${commit}...${encodeURIComponent(f.branch)}`), `${f.undeployed.ahead} commit${f.undeployed.ahead === 1 ? "" : "s"} on ${f.branch} not deployed yet`) : `Nothing on ${esc(f.branch)} waiting to be deployed`}${f.undeployed.behind ? `; the installed commit isn't on ${esc(f.branch)}` : ""}.</li>` : "",
     running ? `<li>The server reports version ${esc(running)}.</li>` : "",
   ].filter(Boolean).join("\n");
   const runs = commit
-    ? `Runs ${link(gh(f.repo, `/commit/${commit}`), commit.slice(0, 7))}${f.installed?.installed_at ? `, installed ${time(f.installed.installed_at, now)} ago,` : ""} from ${link(gh(f.repo, `/tree/${encodeURIComponent(f.branch)}`), `${f.repo} ${f.branch}`)}`
+    ? `Runs ${link(gh(f.repo, `/commit/${commit}`), commit.slice(0, 7))}${f.installed?.installed_at ? `, installed ${since(f.installed.installed_at, now)},` : ""} from ${link(gh(f.repo, `/tree/${encodeURIComponent(f.branch)}`), `${f.repo} ${f.branch}`)}`
     : `Runs ${link(gh(f.repo, `/tree/${encodeURIComponent(f.branch)}`), `${f.repo} ${f.branch}`)} <span class="s">(its commit can't be read from the server: the comparisons are of the branch's tip)</span>`;
-  const read = commit ? ` The commit was read from the server ${time(f.installed!.read_at, now)} ago${f.installed_error ? "; the last try to read it failed" : ""}.` : "";
+  const read = commit ? ` The commit was read from the server ${since(f.installed!.read_at, now)}${f.installed_error ? "; the last try to read it failed" : ""}.` : "";
   return `<h2>Source</h2>
 <p>${runs}, a fork of ${link(gh(f.upstream), f.upstream)}.</p>
 ${lines ? `<ul>${lines}</ul>` : ""}
-<p class="s">Checked against GitHub ${time(f.checked_at, now)} ago, hourly.${f.ok ? "" : ` That check didn't answer${lines ? "; these are from the last one that did" : ""}.`}${read}</p>`;
+<p class="s">Checked against GitHub ${since(f.checked_at, now)}, hourly.${f.ok ? "" : ` That check didn't answer${lines ? "; these are from the last one that did" : ""}.`}${read}</p>`;
 }
 
 /** Where this server serves a service's own page: for one with no public page of its own, a third party's say. */
@@ -428,7 +430,7 @@ export function toolsPage(s: Snapshot | undefined, suite: string, portals: Porta
   }).join("\n");
   const portalTable = `<h2>Portals</h2>
 <div class="wrap"><table><thead><tr><th>Portal</th><th>Hostname</th><th class="n">Tools</th><th>In Cloudflare</th></tr></thead><tbody>${portalRows}</tbody></table></div>
-<p class="s">The portals share no tools: a client adds one to another, and gets each tool once.${s.portals_read ? ` Read from Cloudflare ${time(s.portals_read.checked_at, now)} ago, hourly.` : " Set CLOUDFLARE_ACCOUNT_ID and a read-only CLOUDFLARE_PORTALS_TOKEN to compare them with what Cloudflare exposes."}</p>`;
+<p class="s">The portals share no tools: a client adds one to another, and gets each tool once.${s.portals_read ? ` Read from Cloudflare ${since(s.portals_read.checked_at, now)}, hourly.` : " Set CLOUDFLARE_ACCOUNT_ID and a read-only CLOUDFLARE_PORTALS_TOKEN to compare them with what Cloudflare exposes."}</p>`;
 
   // Groups down, services across, each portal's name once beside its groups: where each group's tools come from.
   const names = s.services.map((v) => v.name).filter((n) => groups.some(({ by }) => by[n]) || rest.some((r) => r.name === n));
