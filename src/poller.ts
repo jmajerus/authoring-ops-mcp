@@ -320,8 +320,8 @@ export class Poller {
   }
 
   /**
-   * Serves the synced tag below the one served, and skips tags up to the one rolled back from until a later one
-   * ships or auto-sync is resumed. Waits for a running poll, so a sync can't land after it. Returns the tag served.
+   * Serves the synced tag below the one served, and skips tags up to the highest one rolled back from until a later
+   * one ships or auto-sync is resumed. Waits for a running poll, so a sync can't land after it. Returns the tag served.
    */
   async rollbackSkills(): Promise<string> {
     await this.running?.catch(() => undefined);
@@ -329,11 +329,14 @@ export class Poller {
     const to = this.rollbackTarget();
     const set = to ? this.live!.load(to) : undefined;
     if (!to || !set) throw new Error("There is no earlier synced tag to roll back to.");
+    // Never lowered: rolled back from v0.5.2 and then from v0.5.1, v0.5.2 is still unwanted.
+    const before = this.store.skills().skip_tag;
+    const skip = from && (!before || compareTags(from, before) > 0) ? from : before;
     this.live!.point(to);
     this.skills = set;
     this.skillsUpstream = undefined;
     this.store.skills({
-      ...(from ? { skip_tag: from } : {}), last_sync: { from: from ?? "none", to, at: this.clock().toISOString(), rollback: true },
+      ...(skip ? { skip_tag: skip } : {}), last_sync: { from: from ?? "none", to, at: this.clock().toISOString(), rollback: true },
       blocked: undefined, failed: undefined,
     });
     return to;

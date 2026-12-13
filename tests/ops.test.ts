@@ -854,6 +854,19 @@ describe("vendoring the skills", () => {
     expect(fs.readFileSync(path.join(r.out, "survey/SKILL.md"), "utf8")).toContain("later");
   });
 
+  it("refuses a tools-used.json that links out of the skills before reading it", async () => {
+    const { vendorSkills } = await import("../tools/vendor-skills.mjs");
+    const r = repo();
+    fs.writeFileSync(path.join(r.root, "secret.txt"), "not json\n");
+    fs.rmSync(path.join(r.checkout, "tools-used.json"));
+    fs.symlinkSync("../secret.txt", path.join(r.checkout, "tools-used.json"));
+    let message = "";
+    try { vendorSkills({ worktree: true, from: r.checkout, out: r.out, suite: r.suite }); } catch (error) { message = (error as Error).message; }
+    expect(message).toMatch(/tools-used\.json links outside the skills/);
+    expect(message).not.toMatch(/JSON/);
+    expect(fs.existsSync(r.out)).toBe(false);
+  });
+
   it("checks the suite's skills as the server does, and refuses a skill folder that is a link", async () => {
     const { vendorSkills } = await import("../tools/vendor-skills.mjs");
     const r = repo();
@@ -1435,6 +1448,25 @@ describe("skills auto-sync", () => {
     } finally {
       loneServer.close();
     }
+  });
+
+  it("a second rollback keeps skipping the first tag rolled back from", async () => {
+    const { w, poller, trees, store } = started();
+    await poller.poll();
+    trees["v0.5.2"] = tree();
+    tagged(w, { "v0.5.0": "c050", "v0.5.1": "c051", "v0.5.2": "c052" });
+    await poller.pollByHand();
+    expect(poller.skills?.version.ref).toBe("v0.5.2");
+    await poller.rollbackSkills();
+    await poller.pollByHand();
+    expect(poller.skills?.version.ref).toBe("v0.5.1");
+    expect(store.skills().skip_tag).toBe("v0.5.2");
+    // v0.5.1 is bad too: back to v0.5.0, and the poll after it (as the route runs) doesn't take v0.5.2 again.
+    await poller.rollbackSkills();
+    const s = await poller.pollByHand();
+    expect(poller.skills?.version.ref).toBe("v0.5.0");
+    expect(store.skills().skip_tag).toBe("v0.5.2");
+    expect(ids(s)).toContain("skills:sync-paused");
   });
 
   it("starts on the later of the deploy's copy and the synced one, and a rollback outlasts a restart", async () => {

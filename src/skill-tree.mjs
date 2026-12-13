@@ -58,13 +58,6 @@ export function copySkillTree(source, out) {
   }
   skills.sort();
   if (!skills.length) throw new Error("no SKILL.md folders found");
-  const toolsFile = path.join(source, "tools-used.json");
-  if (fs.existsSync(toolsFile)) {
-    let raw;
-    try { raw = JSON.parse(fs.readFileSync(toolsFile, "utf8")); } catch (error) { throw new Error(`tools-used.json isn't JSON (${error.message}).`); }
-    const wrong = toolsUsedError(raw);
-    if (wrong) throw new Error(`tools-used.json ${wrong}.`);
-  }
   const tree = fs.realpathSync(source);
   fs.mkdirSync(out, { recursive: true });
   for (const skill of skills) copyThrough(tree, path.join(source, skill), path.join(out, skill));
@@ -73,7 +66,13 @@ export function copySkillTree(source, out) {
     const from = path.join(source, file);
     if (!fs.existsSync(from) && !isLink(from)) continue;
     copyFile(tree, from, path.join(out, file));
-    if (file === "tools-used.json") toolsUsed = true;
+    if (file !== "tools-used.json") continue;
+    // Read from the copy: copyFile has refused a link out of the tree before anything is opened through it.
+    let raw;
+    try { raw = JSON.parse(fs.readFileSync(path.join(out, file), "utf8")); } catch (error) { throw new Error(`tools-used.json isn't JSON (${error.message}).`); }
+    const wrong = toolsUsedError(raw);
+    if (wrong) throw new Error(`tools-used.json ${wrong}.`);
+    toolsUsed = true;
   }
   return { skills, tools_used: toolsUsed };
 }
