@@ -381,7 +381,7 @@ export function servicePage(s: Snapshot, name: string, usage: Record<string, Too
   const portalCell = portals.length ? (tool: string) => {
     for (const p of portals) {
       const group = Object.entries(p.groups).find(([, by]) => by[name]?.includes(tool))?.[0];
-      if (group) return `<td><a href="/tools#${encodeURIComponent(group)}" title="${esc(group)}">${esc(p.name)}</a></td>`;
+      if (group) return `<td><a href="/tools#${encodeURIComponent(groupId(p.name, group))}" title="${esc(group)}">${esc(p.name)}</a></td>`;
     }
     return "<td></td>";
   } : () => "";
@@ -486,7 +486,7 @@ export function toolsPage(s: Snapshot | undefined, suite: string, portals: Porta
   const matrix = portals.map((p) => {
     const entries = Object.entries(p.groups);
     return `<tbody class="nest">${entries.map(([group, by], i) => `<tr class="${[i === 0 ? "start" : "", i === entries.length - 1 ? "end" : ""].join(" ").trim()}">${i === 0
-      ? `<td rowspan="${entries.length}">${esc(p.name)} <span class="s">${total(`${p.name} portal`)}</span></td>` : ""}<td><a href="#${encodeURIComponent(group)}">${esc(group)}</a></td>${cellsOf((n) => by[n]?.length ?? 0)}</tr>`).join("\n")}</tbody>`;
+      ? `<td rowspan="${entries.length}">${esc(p.name)} <span class="s">${total(`${p.name} portal`)}</span></td>` : ""}<td><a href="#${encodeURIComponent(groupId(p.name, group))}">${esc(group)}</a></td>${cellsOf((n) => by[n]?.length ?? 0)}</tr>`).join("\n")}</tbody>`;
   });
   if (rest.length) matrix.push(`<tbody><tr><td class="s">no portal yet</td><td><a href="#rest">not sorted</a></td>${cellsOf((n) => rest.filter((r) => r.name === n).length)}</tr></tbody>`);
   const listedBy = (n: string) => s.services.find((v) => v.name === n)?.tools?.names.length ?? 0;
@@ -512,7 +512,7 @@ export function toolsPage(s: Snapshot | undefined, suite: string, portals: Porta
     return `<h2 id="portal-${esc(p.name)}">${esc(p.name)} portal <span class="s">${total(`${p.name} portal`)}${host}</span></h2>
 ${Object.entries(p.groups).map(([group, by]) => {
       const rows = Object.entries(by).flatMap(([name, tools]) => tools.map((tool) => ({ name, tool })));
-      return `<h3 id="${esc(group)}">${esc(group)} <span class="s">${rows.length}</span></h3>\n${groupTable(rows)}`;
+      return `<h3 id="${esc(groupId(p.name, group))}">${esc(group)} <span class="s">${rows.length}</span></h3>\n${groupTable(rows)}`;
     }).join("\n")}`;
   });
   if (rest.length) sections.push(`<h2 id="rest">Not sorted <span class="s">in no portal's list yet: decide which portal each belongs in · ${rest.length}</span></h2>\n${groupTable(rest)}`);
@@ -526,6 +526,9 @@ ${portalTable}
 ${sections.join("\n")}
 </body></html>`;
 }
+
+/** A group's anchor on the tools page: two portals may each have a group of the same name. */
+const groupId = (portal: string, group: string) => `${portal}/${group}`;
 
 /** The Skills column's head, and its cell: ✓ for a tool the skills call, "mentioned" for one their text only names. */
 const SKILLS_TITLE = "whether the skills call or mention this tool";

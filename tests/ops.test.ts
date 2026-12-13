@@ -532,7 +532,7 @@ describe("skills", () => {
     expect(dashboardPage(s, "test", { now: Date.parse("2026-11-16T12:00:00Z") })).toContain(`<a class="card" href="/tools"><strong>7</strong><span class="s">tools · 4 in the authoring portal</span><br><span class="pill up"><span class="dot"></span>every tool sorted</span></a>`);
     const page = toolsPage(s, "test", sorted.poller.config.portals, { "a-mcp": { one: "used" } }, { now: Date.parse("2026-11-16T12:00:00Z") });
     for (const shown of ["every tool sorted", `<strong>4</strong><span class="s">in the authoring portal</span>`, `<strong>3</strong><span class="s">in the admin portal</span>`,
-      `<a href="#core">core</a>`, `<h2 id="portal-admin">admin portal <span class="s">3</span></h2>`, `<h3 id="ops">ops <span class="s">2</span></h3>`,
+      `<a href="#authoring%2Fcore">core</a>`, `<h2 id="portal-admin">admin portal <span class="s">3</span></h2>`, `<h3 id="admin/ops">ops <span class="s">2</span></h3>`,
       // Each portal's name once beside its groups, and each service's once beside its tools.
       `<td rowspan="2">admin <span class="s">3</span></td>`,
       `<td rowspan="1"><a href="https://a.example/">a</a> <span class="s">1</span></td><td><code>one</code></td><td><span title="called by the skills">✓</span></td><td></td>`,
@@ -1702,7 +1702,7 @@ describe("tools the skills use, and the portals the suite config puts them in", 
     expect(tools).not.toMatch(/>(core|extended)<\/span>/);
     let page = servicePage(s, "a-mcp", toolUsageMap(set)["a-mcp"], Date.now(), false, suite("ext").portals)!;
     expect(page).toContain(`<th>Tool</th><th title="the portal the suite config puts it in">Portal</th><th title="whether the skills call or mention this tool">Skills</th>`);
-    const portal = (name: string, group: string) => `<td><a href="/tools#${group}" title="${group}">${name}</a></td>`;
+    const portal = (name: string, group: string) => `<td><a href="/tools#${name}%2F${group}" title="${group}">${name}</a></td>`;
     for (const [tool, where, cell] of [["one", portal("authoring", "core"), used], ["two", portal("ext", "more"), used], ["three", portal("ext", "more"), mentioned], ["four", "<td></td>", ""]]) {
       expect(page).toContain(`<code>${tool}</code></td>${where}<td>${cell}</td>`);
     }
@@ -1713,6 +1713,24 @@ describe("tools the skills use, and the portals the suite config puts them in", 
     page = servicePage(after, "a-mcp", toolUsageMap(set)["a-mcp"], Date.now(), false, suite("ext").portals)!;
     expect(page).toContain(`<code>two</code></td>${portal("ext", "more")}<td>${pillHtml("down", "used, not listed")}</td>`);
     expect(page).toContain(`<code>three</code></td>${portal("ext", "more")}<td>${pillHtml("stale", "mentioned, not listed")}</td>`);
+  });
+
+  it("links a tool to its own portal's group when two portals have a group of the same name", async () => {
+    const config = parseConfig({
+      suite: "test", services: [{ name: "a-mcp", health: "http://a/health", mcp: "http://a/mcp", repo: "me/a-mcp" }], guidance: [],
+      portals: { authoring: { skills: true, groups: { reading: { "a-mcp": ["one"], "test-ops-mcp": OWN } } }, ext: { groups: { reading: { "a-mcp": ["two"] } } } },
+    });
+    const { w, poller } = world(undefined, undefined, config);
+    w.tools["http://a/mcp"] = ["one", "two"];
+    const s = await poller.poll();
+    const tools = toolsPage(s, "test", config.portals);
+    for (const id of ["authoring/reading", "ext/reading"]) {
+      expect(tools.split(`<h3 id="${id}">`)).toHaveLength(2);
+      expect(tools).toContain(`<a href="#${encodeURIComponent(id)}">reading</a>`);
+    }
+    const page = servicePage(s, "a-mcp", {}, Date.now(), false, config.portals)!;
+    expect(page).toContain(`<code>one</code></td><td><a href="/tools#authoring%2Freading" title="reading">authoring</a></td>`);
+    expect(page).toContain(`<code>two</code></td><td><a href="/tools#ext%2Freading" title="reading">ext</a></td>`);
   });
 
   it("checks the file's shape", () => {
