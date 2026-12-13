@@ -1820,6 +1820,10 @@ describe("the workarounds the skills carry (tool debt)", () => {
     expect(s.findings.find((f) => f.id === "workarounds:no-issue:retry-by-other-key")!.summary).toBe(
       "The skills work around a-mcp's one, in a way that can leave the finished piece wrong, and no issue asks for the fix: one takes any key.");
 
+    // A service run from a fork, with no repository of its own: the issue goes to the fork.
+    const forked = world(withWorkarounds([{ ...miss, id: "forked", service: "b-mcp", tools: ["three"], issue: undefined }]));
+    expect((await forked.poller.poll()).findings.find((f) => f.id === "workarounds:no-issue:forked")?.fix).toBe("me/b");
+
     // Filed, then closed: the skills can drop it. Read hourly, or at once by hand.
     const second = world(withWorkarounds([miss]));
     second.w.github["/repos/me/a-mcp/issues/7"] = { state: "open" };

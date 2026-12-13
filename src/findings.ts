@@ -289,6 +289,11 @@ function listingOf(name: string, services: ServiceState[], self: string, skills?
 function workaroundFindings(config: SuiteConfig, services: ServiceState[], skills: SkillSet, issues: Record<string, IssueState>): Candidate[] {
   const repo = skills.version.repo ?? "the skills repository";
   const self = `${config.suite}-ops-mcp`;
+  // Where the tool's code is: its repository, or for a service run from a fork, the fork (an issue goes there).
+  const codeOf = (name: string) => {
+    const service = config.services.find((s) => s.name === name);
+    return service ? service.repo ?? service.fork?.repo ?? name : name === self ? config.self?.repo ?? self : name;
+  };
   const found: Candidate[] = [];
   for (const w of skills.workarounds ?? []) {
     const known = w.service === self || services.some((s) => s.name === w.service);
@@ -310,7 +315,7 @@ function workaroundFindings(config: SuiteConfig, services: ServiceState[], skill
     }
     if (!w.issue && hurtsProduct(w)) {
       found.push({
-        id: `workarounds:no-issue:${w.id}`, severity: "drift", fix: config.services.find((s) => s.name === w.service)?.repo ?? (w.service === self ? config.self?.repo ?? self : w.service),
+        id: `workarounds:no-issue:${w.id}`, severity: "drift", fix: codeOf(w.service),
         summary: `The skills work around ${w.service}'s ${w.tools.join(", ")}, in a way that can leave the finished piece wrong, and no issue asks for the fix: ${w.wanted}`,
       });
     }
