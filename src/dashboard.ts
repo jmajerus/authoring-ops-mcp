@@ -5,6 +5,7 @@ import { VERSION } from "./version.js";
 import type { PortalConfig } from "./config.js";
 import type { PortalRow, Snapshot } from "./poller.js";
 import { versionLabel } from "./skills.js";
+import { compareTags } from "./skill-tree.mjs";
 
 /**
  * Two views of the last poll. The public one (/) is safe for anyone to see: no addresses, no error text, no
@@ -169,11 +170,18 @@ function subscribersTable(s: Snapshot, now: number, admin: boolean, heading: "h1
 /** Whether every tool the skills call is still listed: for the skills page and its card on the overview. */
 function skillsState(s: Snapshot): string {
   const grouping = (id: string) => /^skills:(ungrouped|grouped-twice|group-unknown):/.test(id);
-  const drift = s.findings.filter((f) => f.id.startsWith("skills:") && !grouping(f.id) && f.id !== "skills:newer-tag");
+  // A newer tag, held back or not yet served, is about the next skills, not these.
+  const next = (id: string) => /^skills:(newer-tag|sync-blocked|sync-paused|sync-failed)$/.test(id);
+  const drift = s.findings.filter((f) => f.id.startsWith("skills:") && !grouping(f.id) && !next(f.id));
   const groups = s.findings.filter((f) => grouping(f.id));
-  const tag = s.findings.some((f) => f.id === "skills:newer-tag") ? s.skills?.upstream?.latest_tag?.name : undefined;
+  const has = (id: string) => s.findings.some((f) => f.id === id);
+  const sync = s.skills?.sync;
+  const tag = has("skills:newer-tag") ? s.skills?.upstream?.latest_tag?.name : undefined;
   return drift.some((f) => f.severity === "fail") ? pill("down", "a tool is gone") : drift.length ? pill("stale", "tool list out of step")
-    : groups.length ? pill("stale", "groups out of step") : tag ? pill("stale", `${tag} available`) : pill("up", "every tool they call is listed");
+    : groups.length ? pill("stale", "groups out of step")
+    : has("skills:sync-blocked") && sync?.blocked ? pill("stale", `${sync.blocked.tag} held back`)
+    : has("skills:sync-paused") && sync?.skip_tag ? pill("stale", `${sync.skip_tag} skipped`)
+    : tag ? pill("stale", `${tag} available`) : pill("up", "every tool they call is listed");
 }
 
 /**
@@ -221,9 +229,27 @@ function skillsSection(s: Snapshot, heading: "h1" | "h2" = "h2", now = Date.now(
     ? [...groups.map((g) => `<${sub} id="${esc(anchor(g.name))}">${esc(g.name)} <span class="s">${g.skills.length}</span></${sub}>
 ${g.about ? `<p class="s">${esc(g.about)}</p>\n` : ""}${table(g.skills)}`), ...(loose.length ? [`<${sub}>In no group <span class="s">${loose.length}</span></${sub}>\n${table(loose)}`] : [])].join("\n")
     : table(list);
+  const synced = syncLines(s, now);
   return `<${heading}>Skills <span class="s">${esc(versionLabel(version))}</span></${heading}>
 <p>${state} <span class="s">${list.length} skill${list.length === 1 ? "" : "s"}${groups ? ` in ${groups.length} group${groups.length === 1 ? "" : "s"}` : ""}, calling ${s.skills.tools_checked} tools across ${services} service${services === 1 ? "" : "s"}. Installed in a client, or read from this server's <code>list_skills</code> and <code>get_skill</code>.</span></p>
-${upstream ? `<p class="upstream">${upstream}</p>\n` : ""}${body}`;
+${upstream ? `<p class="upstream">${upstream}</p>\n` : ""}${synced}${body}`;
+}
+
+/**
+ * With skills.auto_sync: that the skills follow the repository's tags, the last switch, and any newer tag held
+ * back (with why) or skipped after a rollback. A fetch that failed is left to its finding: its error is no
+ * public page's business.
+ */
+function syncLines(s: Snapshot, now: number): string {
+  const sync = s.skills?.sync;
+  if (!sync) return "";
+  const ref = s.skills!.version.ref;
+  const above = (tag: string) => compareTags(tag, ref) > 0;
+  const last = sync.last_sync;
+  const lines = [`Auto-synced from GitHub tags${last ? `: ${last.rollback ? "rolled back" : "moved"} from ${esc(last.from)} to ${esc(last.to)} ${since(last.at, now)}` : ""}.`];
+  if (sync.blocked && above(sync.blocked.tag)) lines.push(`${pill("stale", "held back")} ${esc(sync.blocked.tag)}, because ${esc(sync.blocked.reasons.join("; "))}. It's checked again when a service's tools or the portal list change, or on Poll now.`);
+  if (sync.skip_tag && above(sync.skip_tag)) lines.push(`Tags up to ${esc(sync.skip_tag)} are skipped after a rollback, until a later one ships or auto-sync is resumed on /admin.`);
+  return lines.map((l) => `<p class="s sync">${l}</p>\n`).join("");
 }
 
 /** "Research aids" → "research-aids", for a heading's id. */
@@ -244,6 +270,18 @@ function byHandLine(b: ByHand | undefined, now: number): string {
 ${b.opened.length ? `<p class="s">Opened:</p>${list(b.opened)}` : ""}${b.closed.length ? `<p class="s">Closed:</p>${list(b.closed)}` : ""}`;
 }
 
+/** With skills.auto_sync: rolling back to the synced tag below the one served, and resuming after a rollback. */
+function skillsControls(s: Snapshot): string {
+  const sync = s.skills?.sync;
+  if (!sync) return "";
+  const ref = s.skills!.version.ref;
+  const forms = [
+    sync.rollback_to ? `<form method="post" action="/admin/skills/rollback"><button type="submit">Roll back skills to ${esc(sync.rollback_to)}</button> <span class="s">Serves ${esc(sync.rollback_to)} in place of ${esc(ref)}, and skips tags up to ${esc(ref)} until a later one ships or auto-sync is resumed.</span></form>` : "",
+    sync.skip_tag ? `<form method="post" action="/admin/skills/resume"><button type="submit">Resume auto-sync (${esc(s.skills?.upstream?.latest_tag?.name ?? sync.skip_tag)})</button> <span class="s">Takes the latest tag again, if it passes the checks.</span></form>` : "",
+  ].filter(Boolean);
+  return forms.map((f) => `${f}\n`).join("");
+}
+
 /** The admin page's own section: where the fixes are made, and polling now. */
 function adminSection(s: Snapshot, worklist: string | undefined, byHand?: ByHand, now = Date.now()): string {
   const links = [
@@ -252,8 +290,8 @@ function adminSection(s: Snapshot, worklist: string | undefined, byHand?: ByHand
     s.portal ? `<li>${link(site(s.portal), "The portal")}</li>` : "",
   ].filter(Boolean).join("\n");
   return `<h2>Admin</h2>
-<form method="post" action="/admin/poll"><button type="submit">Poll now</button> <span class="s">Checks everything at once (each service, its tool list, GitHub, and Cloudflare) instead of at each one's next scheduled time. It only reads: no service is changed.</span></form>
-${byHandLine(byHand, now)}
+<form method="post" action="/admin/poll"><button type="submit">Poll now</button> <span class="s">Checks everything at once (each service, its tool list, GitHub, and Cloudflare) instead of at each one's next scheduled time. It only reads: no service is changed.${s.skills?.sync ? " A newer skills tag that passes the checks is served, as on any poll." : ""}</span></form>
+${skillsControls(s)}${byHandLine(byHand, now)}
 ${links ? `<ul>${links}</ul>` : ""}`;
 }
 

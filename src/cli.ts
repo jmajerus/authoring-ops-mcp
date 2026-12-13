@@ -8,13 +8,15 @@ import { serveHttp, serveStdio } from "./server.js";
 import { type PortalPlan, applyPortals, planPortals, syncServers } from "./portal-apply.js";
 import { type CloudflareGet, cloudflareGet, cloudflarePost, cloudflarePut } from "./portals.js";
 import { loadSkills } from "./skills.js";
+import { LiveSkills, loadActiveSkills } from "./skills-sync.js";
 import { gatusConfig } from "./uptime.js";
 import { Store } from "./store.js";
 
 /**
  *   ops serve      The dashboard at /, MCP over HTTP at /mcp, and /health (OPS_HOST, OPS_PORT), polling the suite
  *                  in OPS_SUITE every OPS_POLL_SECONDS (60) and keeping "since" times in OPS_STATE. Serves the
- *                  skills in OPS_SKILLS (./skills), if this release carries any.
+ *                  skills in OPS_SKILLS (./skills), if this release carries any; with skills.auto_sync, the
+ *                  later of those and the tags it syncs into OPS_SKILLS_LIVE (skills/ beside OPS_STATE).
  *   ops status     Polls once and prints what the status tool answers, then the findings. Keeps nothing.
  *   ops stdio      MCP over stdio, for local clients and tests.
  *   ops portals    Reads each portal from Cloudflare and prints what it exposes against its list in the suite
@@ -33,7 +35,10 @@ import { Store } from "./store.js";
 
 const stateFile = () => process.env.OPS_STATE ?? "data/state.json";
 /** The skills this release carries (OPS_SKILLS, ./skills): put there by `npm run skills`, or by the deploy. */
-const skills = () => loadSkills(process.env.OPS_SKILLS ?? "skills");
+const seedDir = () => process.env.OPS_SKILLS ?? "skills";
+const skills = () => loadSkills(seedDir());
+/** With skills.auto_sync, the tags synced at run time (OPS_SKILLS_LIVE, beside the state file). */
+const liveDir = () => process.env.OPS_SKILLS_LIVE ?? path.join(path.dirname(stateFile()), "skills");
 
 /** What this server's own deploy recorded, from deployed.json beside the state file: read each poll. */
 const deployed = () => () => {
@@ -154,7 +159,12 @@ async function pollOps(config: SuiteConfig) {
 
 const commands: Record<string, () => unknown> = {
   serve: async () => {
-    const poller = new Poller(loadConfig(), new Store(stateFile()), { skills: skills(), deployed: deployed(), cloudflare: cloudflare() });
+    const config = loadConfig();
+    const store = new Store(stateFile());
+    // With auto_sync, the later of the deploy's skills and the last tag synced (src/skills-sync.ts).
+    const live = config.skills?.auto_sync ? new LiveSkills(liveDir()) : undefined;
+    const served = live ? loadActiveSkills(seedDir(), live.dir, store.skills().skip_tag) : skills();
+    const poller = new Poller(config, store, { skills: served, deployed: deployed(), cloudflare: cloudflare(), ...(live ? { liveSkills: live } : {}) });
     await serveHttp(poller, { host: process.env.OPS_HOST ?? "0.0.0.0", port: Number(process.env.OPS_PORT ?? 8000), stateDir: path.dirname(stateFile()) });
     poller.start(Number(process.env.OPS_POLL_SECONDS ?? 60));
   },

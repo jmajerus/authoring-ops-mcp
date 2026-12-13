@@ -16,8 +16,8 @@ import type { Poller } from "./poller.js";
  * anyone the tunnel lets through, with or without a token: it shows nothing a stranger shouldn't see. So is
  * /services/<name>, one service's page (for a third party, the only page it has), and the other tabs: /tools,
  * every tool by the group the suite config puts it in; /skills; and /subscribers.
- * Everything else is LAN only (a 404 through the tunnel): the admin page at /admin and its POST /admin/poll,
- * /health, GET /api/status (the last poll in full), and POST /api/poll (poll now, e.g. after a deploy).
+ * Everything else is LAN only (a 404 through the tunnel): the admin page at /admin and its POST /admin/poll (and,
+ * with skills.auto_sync, POST /admin/skills/rollback and /admin/skills/resume), /health, GET /api/status (the last poll in full), and POST /api/poll (poll now, e.g. after a deploy).
  */
 
 export interface ServeOptions {
@@ -101,6 +101,17 @@ export function serveHttp(poller: Poller, options: ServeOptions): Promise<http.S
           if (req.method !== "POST") return void res.writeHead(405, { allow: "POST" }).end();
           // Only from the admin page itself, not a form on some other site the browser has open.
           if (!fromThisSite(req, true)) return void res.writeHead(403).end();
+          await poller.pollByHand();
+          return void res.writeHead(303, { location: "/admin" }).end();
+        }
+        if (url.pathname === "/admin/skills/rollback" || url.pathname === "/admin/skills/resume") {
+          if (req.method !== "POST") return void res.writeHead(405, { allow: "POST" }).end();
+          if (!fromThisSite(req, true)) return void res.writeHead(403).end();
+          if (url.pathname.endsWith("/rollback")) {
+            try { await poller.rollbackSkills(); } catch (error) {
+              return void res.writeHead(409, { "content-type": "text/plain; charset=utf-8" }).end((error as Error).message);
+            }
+          } else poller.resumeSkills();
           await poller.pollByHand();
           return void res.writeHead(303, { location: "/admin" }).end();
         }

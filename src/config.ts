@@ -44,6 +44,14 @@ export interface PortalConfig {
   groups: Record<string, Record<string, string[]>>;
 }
 
+export interface SkillsConfig {
+  repo: string;
+  /** A pinned ref: deploys carry it, and a newer tag is a finding. Never with auto_sync. */
+  ref?: string;
+  /** Follow the vX.Y.Z tags at run time: each poll that finds a newer one fetches it, checks it, and serves it. */
+  auto_sync?: boolean;
+}
+
 export interface SuiteConfig {
   suite: string;
   portal?: string;
@@ -58,8 +66,10 @@ export interface SuiteConfig {
   subscribers?: { url: string; owner: string; lag_minutes: number; stale_minutes: number };
   /** Cross-service checks kept by another service (GET → { checks: [...] }, as holdings-mcp's /api/checks). */
   checks?: { url: string; owner: string; worklist?: string };
-  /** The skills repository and the ref a release carries (tools/vendor-skills.mjs copies it in at deploy). */
-  skills?: { repo: string; ref: string };
+  /** The skills repository, and either the ref a release carries (tools/vendor-skills.mjs copies it in at deploy)
+   *  or auto_sync: the server follows the repository's vX.Y.Z tags itself, taking each new one that passes the
+   *  safety gate (src/skills-sync.ts). One or the other, never both. */
+  skills?: SkillsConfig;
   /** Suite-level routing for an agent, added to this server's MCP instructions. Keep it short: the portal joins
    *  every server's instructions and cuts the result off at a length. */
   guidance: string[];
@@ -118,7 +128,7 @@ export function parseConfig(raw: unknown): SuiteConfig {
     if (s.fork !== undefined) {
       if (!isObject(s.fork)) throw new Error(`${name}.fork must be { repo, branch }.`);
       const repo = text(s.fork.repo, `${name}.fork.repo`);
-      if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) throw new Error(`${name}.fork.repo must be owner/name, not ${JSON.stringify(repo)}.`);
+      if (!/^[\w.-]+\/[\w.-]+$/.test(repo) || repo.split("/").some((part) => /^\.+$/.test(part))) throw new Error(`${name}.fork.repo must be owner/name, not ${JSON.stringify(repo)}.`);
       if (!githubRepo(service.upstream)) throw new Error(`${name}.fork needs upstream to be a github.com project URL, to compare against.`);
       service.fork = { repo, branch: text(s.fork.branch, `${name}.fork.branch`) };
       if (s.fork.deploy !== undefined) throw new Error(`${name}.fork.deploy is gone: this server no longer deploys forks. Give fork.installed (where to read the commit) and fork.deploy_command instead.`);
@@ -167,7 +177,7 @@ export function parseConfig(raw: unknown): SuiteConfig {
       url: httpUrl(raw.checks.url, "checks.url", true), owner: text(raw.checks.owner, "checks.owner"),
       ...(raw.checks.worklist !== undefined ? { worklist: httpUrl(raw.checks.worklist, "checks.worklist", true) } : {}),
     } } : {}),
-    ...(isObject(raw.skills) ? { skills: { repo: text(raw.skills.repo, "skills.repo"), ref: text(raw.skills.ref, "skills.ref") } } : {}),
+    ...(raw.skills !== undefined ? { skills: parseSkills(raw.skills) } : {}),
     ...(isObject(raw.self) ? { self: {
       ...(raw.self.repo !== undefined ? { repo: text(raw.self.repo, "self.repo") } : {}),
       ...(raw.self.public !== undefined ? { public: httpUrl(raw.self.public, "self.public", true) } : {}),
@@ -178,6 +188,18 @@ export function parseConfig(raw: unknown): SuiteConfig {
     guidance: Array.isArray(raw.guidance) ? raw.guidance.map((line, i) => text(line, `guidance[${i}]`)) : [],
     ...(raw.uptime !== undefined ? { uptime: parseUptime(raw.uptime, suite) } : {}),
   };
+}
+
+function parseSkills(raw: unknown): SkillsConfig {
+  if (!isObject(raw)) throw new Error("skills must be { repo, ref } or { repo, auto_sync: true }.");
+  const repo = text(raw.repo, "skills.repo");
+  // It goes into GitHub's URLs.
+  if (!/^[\w.-]+\/[\w.-]+$/.test(repo) || repo.split("/").some((part) => /^\.+$/.test(part))) throw new Error(`skills.repo must be owner/name, not ${JSON.stringify(repo)}.`);
+  if (raw.auto_sync !== undefined && typeof raw.auto_sync !== "boolean") throw new Error("skills.auto_sync must be true or false.");
+  const ref = raw.ref === undefined ? undefined : text(raw.ref, "skills.ref");
+  if (raw.auto_sync && ref) throw new Error("skills has both ref and auto_sync: pin a ref, or follow the tags, not both.");
+  if (!raw.auto_sync && !ref) throw new Error("skills needs a ref to pin, or \"auto_sync\": true to follow the repository's tags.");
+  return raw.auto_sync ? { repo, auto_sync: true } : { repo, ref };
 }
 
 function parseUptime(raw: unknown, suite: string): { url: string; group: string; alerts?: string[] } {

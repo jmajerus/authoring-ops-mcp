@@ -2,6 +2,7 @@ import { type PortalConfig, type ServiceConfig, type SuiteConfig, mergeToolGroup
 import type { PortalsState } from "./portals.js";
 import type { ForkState, SkillsUpstream } from "./github.js";
 import type { ChecksState, HealthState, StatsState, SubscribersState, ToolsState } from "./probes.js";
+import { compareTags } from "./skill-tree.mjs";
 import type { SkillSet } from "./skills.js";
 import type { Store } from "./store.js";
 
@@ -149,7 +150,8 @@ export function findFindings(
     }
   }
 
-  if (skills) found.push(...skillFindings(config, services, skills), ...skillGroupFindings(skills), ...newerSkillsTag(config, skills, upstream));
+  if (skills) found.push(...skillFindings(config, services, skills), ...skillGroupFindings(skills),
+    ...(config.skills?.auto_sync ? syncFindings(config, skills, upstream, store) : newerSkillsTag(config, skills, upstream)));
   if (config.portals) found.push(...toolListFindings(config, config.portals, services, skills), ...portalTextFindings(config, services));
   if (config.portals && portals) found.push(...portalFindings(config, config.portals, services, portals));
 
@@ -338,7 +340,7 @@ export const toolGroupCounts = (groups: Record<string, Record<string, string[]>>
   Object.fromEntries(Object.entries(groups).map(([group, byService]) => [group, Object.values(byService).flat().length]));
 
 /**
- * A newer vX.Y.Z tag in the skills repository than the one served: drift, to bump skills.ref and deploy. Commits on
+ * A pinned skills.ref with a newer vX.Y.Z tag in the skills repository: drift, to bump skills.ref and deploy. Commits on
  * the default branch with no newer tag are work in progress, shown on the skills page but never a finding.
  */
 function newerSkillsTag(config: SuiteConfig, skills: SkillSet, upstream: SkillsUpstream | undefined): Candidate[] {
@@ -350,6 +352,38 @@ function newerSkillsTag(config: SuiteConfig, skills: SkillSet, upstream: SkillsU
     fix: `${config.self?.repo ?? `${config.suite}-ops-mcp`} (bump skills.ref to ${tag.name} and deploy)`,
     summary: `The skills repository has ${tag.name} (${tag.ahead} commit${tag.ahead === 1 ? "" : "s"} ahead of ${ref}); bump skills.ref and deploy to serve it.`,
   }];
+}
+
+/**
+ * skills.auto_sync: a newer tag the safety gate holds back, one skipped after a rollback, or one that couldn't be
+ * fetched. A newer tag that syncs is no finding at all: the next poll serves it.
+ */
+function syncFindings(config: SuiteConfig, skills: SkillSet, upstream: SkillsUpstream | undefined, store: Store): Candidate[] {
+  const repo = config.self?.repo ?? `${config.suite}-ops-mcp`;
+  const active = skills.version.ref;
+  const above = (tag: string) => compareTags(tag, active) > 0;
+  const { blocked, skip_tag, failed } = store.skills();
+  const latest = upstream?.latest_tag;
+  const found: Candidate[] = [];
+  if (blocked && above(blocked.tag)) {
+    found.push({
+      id: "skills:sync-blocked", severity: "drift", fix: blocked.fixes?.join("; ") || repo,
+      summary: `Auto-sync is holding ${blocked.tag} back, still serving ${active}: ${blocked.reasons.join("; ")}.`,
+    });
+  }
+  if (skip_tag && latest && above(latest.name) && !(compareTags(latest.name, skip_tag) > 0)) {
+    found.push({
+      id: "skills:sync-paused", severity: "drift", fix: `${repo} (/admin: Resume auto-sync); or ${skills.version.repo ?? "the skills repository"} (a newer tag)`,
+      summary: `Auto-sync skipped ${skip_tag} after rollback; resume on /admin or ship a newer tag.`,
+    });
+  }
+  if (failed && above(failed.tag) && failed.tag !== blocked?.tag) {
+    found.push({
+      id: "skills:sync-failed", severity: "drift", fix: repo, after_minutes: 120,
+      summary: `Auto-sync can't fetch ${failed.tag} from GitHub; it tries again hourly.`, detail: failed.error,
+    });
+  }
+  return found;
 }
 
 /**
