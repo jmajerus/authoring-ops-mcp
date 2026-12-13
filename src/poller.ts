@@ -9,7 +9,9 @@ import { type ReadInstalled, sshInstalled } from "./installed.js";
 import { instructionsFor, ownDescriptions } from "./mcp.js";
 import { type CloudflareGet, type PortalsState, readPortals } from "./portals.js";
 import { type SkillSet, type SkillsVersion, describedServers, skillSummary } from "./skills.js";
-import type { Store } from "./store.js";
+import { type LiveSkills, type SyncSkills, gateBasis, gateProblems } from "./skills-sync.js";
+import { compareTags } from "./skill-tree.mjs";
+import type { SkillsSyncData, Store } from "./store.js";
 import { VERSION } from "./version.js";
 
 /** One poll's view of the suite. Everything the dashboard and the tools show comes from the last one. */
@@ -32,6 +34,8 @@ export interface Snapshot {
     version: SkillsVersion; names: string[]; tools_checked: number; list: SkillRow[]; groups?: { name: string; about?: string }[];
     /** The skills repository on GitHub against what's served: newer commits on its default branch, and its highest tag. */
     upstream?: SkillsUpstream;
+    /** With skills.auto_sync: what the syncing remembers, and the tag a rollback would go back to. */
+    sync?: SkillsSyncData & { rollback_to?: string };
   };
   findings: Finding[];
 }
@@ -104,6 +108,10 @@ export interface PollerDeps {
   deployed?: () => Deployed | undefined;
   /** Cloudflare's API, with a read-only token: what each portal exposes. Unset: the portals aren't read. */
   cloudflare?: CloudflareGet;
+  /** The synced skills' folder (OPS_SKILLS_LIVE), for skills.auto_sync. Unset: nothing is synced at run time. */
+  liveSkills?: LiveSkills;
+  /** Fetches, checks, and serves a newer tag: the live folder's own syncer unless a test hands in another. */
+  syncSkills?: SyncSkills;
 }
 
 export class Poller {
@@ -126,8 +134,10 @@ export class Poller {
   private portals: PortalsState | undefined;
   /** The skills repository on GitHub, as last checked: every FORK_SECONDS, or at once on a poll by hand. */
   private skillsUpstream: SkillsUpstream | undefined;
-  /** The skills this release carries, if any. They don't change while it runs. */
-  readonly skills: SkillSet | undefined;
+  /** The skills served: the release's own, or with skills.auto_sync the latest tag that passed the safety gate. */
+  skills: SkillSet | undefined;
+  private readonly live: LiveSkills | undefined;
+  private readonly syncSkills: SyncSkills | undefined;
 
   constructor(readonly config: SuiteConfig, private readonly store: Store, deps: PollerDeps = {}) {
     this.get = deps.fetchJson ?? fetchJson;
@@ -138,6 +148,8 @@ export class Poller {
     this.clock = deps.clock ?? (() => new Date());
     this.skills = deps.skills;
     this.cloudflare = deps.cloudflare;
+    this.live = deps.liveSkills;
+    this.syncSkills = config.skills?.auto_sync ? deps.syncSkills ?? this.live?.sync : undefined;
   }
 
   /** The last poll by hand (Poll now, POST /api/poll): when, how long it took, and the findings it opened and closed. */
@@ -226,7 +238,9 @@ export class Poller {
     // By name, so a row is where you'd look for it, whatever order the config lists them in.
     services.sort((a, b) => a.name.localeCompare(b.name));
     const portals = await this.portalsOf(services, at, relist);
-    const upstream = await this.skillsUpstreamOf(at, relist);
+    let upstream = await this.skillsUpstreamOf(at, relist);
+    // A newer tag served now shows in this same poll: its findings, its rows, and its numbers against GitHub.
+    if (await this.autoSync(services, upstream, at, relist)) upstream = await this.skillsUpstreamOf(at, true);
     const findings = findFindings(config, services, subscribers, checks, this.store, at, this.skills, portals, upstream);
     this.store.save();
     this.snapshot = {
@@ -244,10 +258,93 @@ export class Poller {
         list: skillRows(this.skills, services),
         ...(this.skills.groups ? { groups: this.skills.groups.map(({ name, about }) => ({ name, ...(about ? { about } : {}) })) } : {}),
         ...(upstream ? { upstream } : {}),
+        ...(config.skills?.auto_sync ? { sync: this.syncView() } : {}),
       } } : {}),
       findings,
     };
     return this.snapshot;
+  }
+
+  /**
+   * skills.auto_sync: serves the repository's highest tag when it's above the one served, and passes the safety gate.
+   * A tag held back isn't fetched again until something the gate looked at changes, or on a poll by hand; a fetch
+   * that failed is tried again hourly. A tag up to the one rolled back from (skip_tag) is left alone. True when
+   * the skills served changed.
+   */
+  private async autoSync(services: ServiceState[], upstream: SkillsUpstream | undefined, at: string, relist: boolean): Promise<boolean> {
+    const { config } = this;
+    if (!this.syncSkills || !config.skills || !upstream?.ok || !upstream.latest_tag) return false;
+    const tag = upstream.latest_tag;
+    const active = this.skills?.version.ref;
+    const state = this.store.skills();
+    // What a deploy (a newer seed) or an earlier sync has overtaken is no longer held back.
+    const above = (t: string) => !active || compareTags(t, active) > 0;
+    if (state.blocked && !above(state.blocked.tag)) this.store.skills({ blocked: undefined });
+    if (state.failed && !above(state.failed.tag)) this.store.skills({ failed: undefined });
+    if (!above(tag.name)) return false;
+    if (state.skip_tag && !(compareTags(tag.name, state.skip_tag) > 0)) return false;
+    const basis = gateBasis(config, services);
+    const b = state.blocked;
+    if (!relist && b && b.tag === tag.name && b.commit === tag.commit && b.basis === basis) return false;
+    const f = state.failed;
+    if (!relist && f && f.tag === tag.name && f.commit === tag.commit && Date.parse(at) - Date.parse(f.at) < FORK_SECONDS * 1000) return false;
+    const result = await this.syncSkills(
+      { repo: config.skills.repo, tag: tag.name, commit: tag.commit, at },
+      (candidate) => gateProblems(config, services, candidate), this.skills,
+    );
+    if (result.status === "failed") {
+      this.store.skills({ failed: { tag: tag.name, commit: tag.commit, at, error: result.error } });
+      return false;
+    }
+    if (result.status === "blocked") {
+      this.store.skills({ blocked: {
+        tag: tag.name, commit: tag.commit, checked_at: at, basis,
+        reasons: result.problems.map((p) => p.reason), fixes: [...new Set(result.problems.map((p) => p.fix))],
+      }, failed: undefined });
+      return false;
+    }
+    this.skills = result.skills;
+    this.store.skills({ last_sync: { from: active ?? "none", to: tag.name, at }, blocked: undefined, failed: undefined, skip_tag: undefined });
+    return true;
+  }
+
+  /** What the pages show of auto-sync. */
+  private syncView(): SkillsSyncData & { rollback_to?: string } {
+    const back = this.rollbackTarget();
+    return { ...this.store.skills(), ...(back ? { rollback_to: back } : {}) };
+  }
+
+  /** The synced tag a rollback would serve: the highest below the one served. */
+  rollbackTarget(): string | undefined {
+    return this.config.skills?.auto_sync ? this.live?.previous(this.skills?.version.ref) : undefined;
+  }
+
+  /**
+   * Serves the synced tag below the one served, and skips tags up to the highest one rolled back from until a later
+   * one ships or auto-sync is resumed. Waits for a running poll, so a sync can't land after it. Returns the tag served.
+   */
+  async rollbackSkills(): Promise<string> {
+    await this.running?.catch(() => undefined);
+    const from = this.skills?.version.ref;
+    const to = this.rollbackTarget();
+    const set = to ? this.live!.load(to) : undefined;
+    if (!to || !set) throw new Error("There is no earlier synced tag to roll back to.");
+    // Never lowered: rolled back from v0.5.2 and then from v0.5.1, v0.5.2 is still unwanted.
+    const before = this.store.skills().skip_tag;
+    const skip = from && (!before || compareTags(from, before) > 0) ? from : before;
+    this.live!.point(to);
+    this.skills = set;
+    this.skillsUpstream = undefined;
+    this.store.skills({
+      ...(skip ? { skip_tag: skip } : {}), last_sync: { from: from ?? "none", to, at: this.clock().toISOString(), rollback: true },
+      blocked: undefined, failed: undefined,
+    });
+    return to;
+  }
+
+  /** Lets auto-sync take the latest tag again, rolled back from or held back: the next poll fetches it afresh. */
+  resumeSkills(): void {
+    this.store.skills({ skip_tag: undefined, blocked: undefined, failed: undefined });
   }
 
   /** The served skills against their repository on GitHub, checked every FORK_SECONDS, or now on a poll by hand. */

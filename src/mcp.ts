@@ -3,7 +3,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { type SuiteConfig, portalOf, skillsPortal } from "./config.js";
 import type { Poller, Snapshot } from "./poller.js";
-import { SkillError, readSkillFile, versionLabel } from "./skills.js";
+import { type SkillSet, SkillError, readSkillFile, versionLabel } from "./skills.js";
 
 export { VERSION } from "./version.js";
 import { VERSION } from "./version.js";
@@ -110,7 +110,7 @@ export function statusOf(s: Snapshot) {
 export function createServer(poller: Poller): McpServer {
   const { suite } = poller.config;
   const server = new McpServer({ name: `${suite}-ops-mcp`, version: VERSION }, { instructions: instructions(poller) });
-  const described = ownDescriptions(poller.config, !!poller.skills);
+  const described = ownDescriptions(poller.config, !!(poller.skills || poller.config.skills));
 
   server.registerTool("status", {
     title: "Suite status",
@@ -129,14 +129,24 @@ export function createServer(poller: Poller): McpServer {
     return json({ suite: s.suite, polled_at: s.polled_at, findings: s.findings });
   });
 
-  const skills = poller.skills;
-  if (skills) {
+  // Read at each call, not here: with skills.auto_sync a poll can serve a newer tag while a session is open.
+  const served = () => {
+    if (!poller.skills) throw new SkillError("No skills are served yet: the server has none to start from, and hasn't fetched any.");
+    return poller.skills;
+  };
+  const failed = (error: unknown) => {
+    if (error instanceof SkillError) return { isError: true, content: [{ type: "text" as const, text: error.message }] };
+    throw error;
+  };
+  if (poller.skills || poller.config.skills) {
     server.registerTool("list_skills", {
       title: "List the skills",
       description: described.list_skills!,
       inputSchema: {},
       annotations: readOnly,
     }, () => {
+      let skills: SkillSet;
+      try { skills = served(); } catch (error) { return failed(error); }
       // In skill-groups.json's order, each with its group, when the release has one.
       const groupOf = (name: string) => skills.groups?.find((g) => g.skills.includes(name))?.name;
       const at = (name: string) => { const i = (skills.groups ?? []).flatMap((g) => g.skills).indexOf(name); return i < 0 ? Infinity : i; };
@@ -159,13 +169,13 @@ export function createServer(poller: Poller): McpServer {
       annotations: readOnly,
     }, ({ name, file }) => {
       try {
+        const skills = served();
         const text = readSkillFile(skills, name, file);
         const others = skills.skills.find((s) => s.name === name)!.files.filter((f) => f !== (file ?? "SKILL.md"));
         const head = `[${name}/${file ?? "SKILL.md"}, from ${versionLabel(skills.version)}. Links in it are to the skill's other files${others.length ? ` (${others.join(", ")})` : ""}: fetch one with get_skill's file.]`;
         return { content: [{ type: "text", text: `${head}\n\n${text}` }] };
       } catch (error) {
-        if (error instanceof SkillError) return { isError: true, content: [{ type: "text", text: error.message }] };
-        throw error;
+        return failed(error);
       }
     });
   }

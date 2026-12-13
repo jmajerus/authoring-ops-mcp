@@ -14,12 +14,14 @@ import { VERSION } from "../src/version.js";
 import { createServer, instructions, ownDescriptions, statusOf } from "../src/mcp.js";
 import { mentionedTools } from "../src/findings.js";
 import { gatusConfig } from "../src/uptime.js";
-import { Poller } from "../src/poller.js";
+import { Poller, type PollerDeps } from "../src/poller.js";
 import { type ReadInstalled, parseInstalled } from "../src/installed.js";
 import { readHealth } from "../src/probes.js";
 import { applyPortals, planPortals, syncServers } from "../src/portal-apply.js";
 import { type CloudflareGet, CloudflareError, matchServers } from "../src/portals.js";
-import { serveHttp } from "../src/server.js";
+import { healthStatus, serveHttp } from "../src/server.js";
+import { copySkillTree } from "../src/skill-tree.mjs";
+import { LiveSkills, SyncError, fetchAndMaterializeTag, loadActiveSkills } from "../src/skills-sync.js";
 import { type SkillSet, describedServers, loadSkills, readSkillFile, skillSummary } from "../src/skills.js";
 import { Store } from "../src/store.js";
 
@@ -53,7 +55,7 @@ function skillsDir(toolsUsed: unknown = { "a-mcp": ["one"] }): string {
 
 
 /** A suite in which everything is as it should be; each test breaks one thing. */
-function world(skills?: SkillSet, readInstalled?: ReadInstalled, suite = config, cloudflare?: CloudflareGet) {
+function world(skills?: SkillSet, readInstalled?: ReadInstalled, suite = config, cloudflare?: CloudflareGet, more: PollerDeps & { store?: Store } = {}) {
   const w = {
     now: new Date("2026-11-16T12:00:00Z"),
     listed: 0,
@@ -75,8 +77,9 @@ function world(skills?: SkillSet, readInstalled?: ReadInstalled, suite = config,
     githubCalls: 0,
     tick(minutes: number) { w.now = new Date(w.now.getTime() + minutes * 60_000); },
   };
-  const poller = new Poller(suite, new Store(), {
-    clock: () => w.now, skills, cloudflare, readInstalled: readInstalled ?? (async () => { throw new Error("no fork in this suite reads its commit"); }),
+  const { store = new Store(), ...deps } = more;
+  const poller = new Poller(suite, store, {
+    ...deps, clock: () => w.now, skills, cloudflare, readInstalled: readInstalled ?? (async () => { throw new Error("no fork in this suite reads its commit"); }),
     github: async (p) => {
       w.githubCalls++;
       const body = w.github[p];
@@ -820,7 +823,7 @@ describe("vendoring the skills", () => {
     fs.writeFileSync(path.join(checkout, "survey/SKILL.md"), "---\nname: survey\ndescription: d\n---\n");
     fs.writeFileSync(path.join(checkout, "shared/library.md"), "# shared\n");
     fs.symlinkSync("../shared/library.md", path.join(checkout, "survey/library.md"));
-    fs.writeFileSync(path.join(checkout, "tools-used.json"), "{}");
+    fs.writeFileSync(path.join(checkout, "tools-used.json"), JSON.stringify({ "a-mcp": ["one"] }));
     fs.writeFileSync(path.join(checkout, "skill-groups.json"), JSON.stringify({ groups: [{ name: "Research", skills: ["survey"] }] }));
     fs.writeFileSync(path.join(root, "secret.txt"), "not a skill\n");
     const git = (...args: string[]) => execFileSync("git", ["-C", checkout, "-c", "user.name=t", "-c", "user.email=t@t", ...args], { stdio: "ignore" });
@@ -837,6 +840,47 @@ describe("vendoring the skills", () => {
     expect(fs.lstatSync(path.join(r.out, "survey/library.md")).isFile()).toBe(true);
     expect(fs.readFileSync(path.join(r.out, "survey/library.md"), "utf8")).toBe("# shared\n");
     expect(JSON.parse(fs.readFileSync(path.join(r.out, "skill-groups.json"), "utf8")).groups[0].name).toBe("Research");
+  });
+
+  it("with auto_sync, copies the highest vX.Y.Z tag, by number", async () => {
+    const { vendorSkills } = await import("../tools/vendor-skills.mjs");
+    const r = repo();
+    r.git("tag", "v0.9.0");
+    fs.writeFileSync(path.join(r.checkout, "survey/SKILL.md"), "---\nname: survey\ndescription: later\n---\n");
+    r.git("commit", "-qam", "later"); r.git("tag", "v0.10.0");
+    r.git("commit", "-q", "--allow-empty", "-m", "untagged");
+    fs.writeFileSync(r.suite, JSON.stringify({ skills: { repo: "me/skills-repo", auto_sync: true } }));
+    expect(vendorSkills({ from: r.checkout, out: r.out, suite: r.suite })).toMatchObject({ ref: "v0.10.0", skills: ["survey"] });
+    expect(fs.readFileSync(path.join(r.out, "survey/SKILL.md"), "utf8")).toContain("later");
+  });
+
+  it("refuses a tools-used.json that links out of the skills before reading it", async () => {
+    const { vendorSkills } = await import("../tools/vendor-skills.mjs");
+    const r = repo();
+    fs.writeFileSync(path.join(r.root, "secret.txt"), "not json\n");
+    fs.rmSync(path.join(r.checkout, "tools-used.json"));
+    fs.symlinkSync("../secret.txt", path.join(r.checkout, "tools-used.json"));
+    let message = "";
+    try { vendorSkills({ worktree: true, from: r.checkout, out: r.out, suite: r.suite }); } catch (error) { message = (error as Error).message; }
+    expect(message).toMatch(/tools-used\.json links outside the skills/);
+    expect(message).not.toMatch(/JSON/);
+    expect(fs.existsSync(r.out)).toBe(false);
+  });
+
+  it("checks the suite's skills as the server does, and refuses a skill folder that is a link", async () => {
+    const { vendorSkills } = await import("../tools/vendor-skills.mjs");
+    const r = repo();
+    const run = () => vendorSkills({ from: r.checkout, out: r.out, suite: r.suite });
+    fs.writeFileSync(r.suite, JSON.stringify({ skills: { repo: "me/skills-repo", ref: "v1", auto_sync: true } }));
+    expect(run).toThrow(/both ref and auto_sync/);
+    fs.writeFileSync(r.suite, JSON.stringify({ skills: { repo: "me/skills-repo" } }));
+    expect(run).toThrow(/needs a ref/);
+    fs.writeFileSync(r.suite, JSON.stringify({ skills: { repo: "../skills-repo", ref: "v1" } }));
+    expect(run).toThrow(/owner\/name/);
+    fs.writeFileSync(r.suite, JSON.stringify({ skills: { repo: "me/skills-repo", ref: "v1" } }));
+    fs.symlinkSync("survey", path.join(r.checkout, "survey-again"));
+    expect(() => vendorSkills({ worktree: true, from: r.checkout, out: r.out, suite: r.suite })).toThrow(/survey-again links to a folder/);
+    expect(fs.existsSync(r.out)).toBe(false);
   });
 
   it("refuses a link out of the skills, or to a folder, and leaves no copy", async () => {
@@ -1179,5 +1223,368 @@ describe("the server", () => {
       .toEqual(["just now", "45 min", "5 h", "7 d", ""]);
     expect(dashboardPage(undefined, "x")).toContain("first poll");
     for (const page of [toolsPage(undefined, "x"), skillsPage(undefined, "x"), subscribersPage(undefined, "x")!]) expect(page).toContain("first poll");
+  });
+});
+
+describe("skills auto-sync", () => {
+  const OWN = ["status", "findings", "list_skills", "get_skill"];
+  /** A suite that follows the skills' tags: a-mcp's `one` in the skills' portal, `two` in the other. */
+  const suiteWith = (skills: object = { repo: "me/skills", auto_sync: true }, home: string[] = ["one"]) => parseConfig({
+    suite: "test",
+    services: [{ name: "a-mcp", health: "http://a/health", mcp: "http://a/mcp", repo: "me/a-mcp" }],
+    portals: {
+      authoring: { skills: true, groups: { core: { "a-mcp": home, "test-ops-mcp": OWN } } },
+      ...(home.includes("two") ? {} : { ext: { groups: { more: { "a-mcp": ["two"] } } } }),
+    },
+    skills, guidance: [],
+  });
+
+  /** The skills repository's files at a tag, as GitHub's tarball holds them: one skill calling `tools`. */
+  const tree = (tools: Record<string, string[]> = { "a-mcp": ["one"] }, escape = false) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "ops-tag-"));
+    const dir = path.join(root, "me-skills-0123abc");
+    fs.mkdirSync(path.join(dir, "survey"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "survey/SKILL.md"), `---\nname: survey\ndescription: Survey a topic. Use when.\n---\n\nCall ${Object.values(tools).flat().map((t) => `\`${t}\``).join(", ")}.\n`);
+    fs.writeFileSync(path.join(dir, "tools-used.json"), JSON.stringify(tools));
+    fs.writeFileSync(path.join(dir, "README.md"), "Not copied.\n");
+    if (escape) {
+      fs.writeFileSync(path.join(root, "secret.txt"), "not a skill\n");
+      fs.symlinkSync("../../secret.txt", path.join(dir, "survey/secret.md"));
+    }
+    return dir;
+  };
+  /** The deploy's copy (the seed), at a tag. */
+  const seed = (tag: string, commit: string) => {
+    const out = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "ops-seed-")), "skills");
+    copySkillTree(tree(), out);
+    fs.writeFileSync(path.join(out, "version.json"), JSON.stringify({ repo: "me/skills", ref: tag, commit }));
+    return out;
+  };
+  /** GitHub as the skills repository: its tags (name → commit), and every comparison the poller may ask for. */
+  const tagged = (w: ReturnType<typeof world>["w"], tags: Record<string, string>) => {
+    w.github["/repos/me/skills"] = { default_branch: "main" };
+    w.github["/repos/me/skills/tags?per_page=100"] = Object.entries(tags).map(([name, sha]) => ({ name, commit: { sha } }));
+    for (const from of Object.values(tags)) for (const to of ["main", ...Object.keys(tags)]) {
+      w.github[`/repos/me/skills/compare/${from}...${to}`] = { ahead_by: to === "main" || tags[to] === from ? 0 : 2, behind_by: 0 };
+    }
+  };
+  /** A live folder whose "download" hands over the tree made for each tag, counting the downloads. */
+  const liveFolder = (trees: Record<string, string>) => {
+    const dir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "ops-live-")), "skills");
+    const fetched: string[] = [];
+    const live = new LiveSkills(dir, { extract: async (_repo, tag) => { fetched.push(tag); return trees[tag]; } });
+    return { dir, live, fetched, trees, leftovers: () => fs.readdirSync(dir).filter((n) => n.startsWith(".")) };
+  };
+  const skillIds = (s: { findings: { id: string }[] }) => ids(s).filter((id) => /^(skills|portal-list|tools):/.test(id));
+  const listSkills = async (poller: Poller) => {
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: "test", version: "1" });
+    await Promise.all([createServer(poller).connect(a), client.connect(b)]);
+    const listed = JSON.parse((await client.callTool({ name: "list_skills", arguments: {} }) as { content: { text: string }[] }).content[0].text);
+    await client.close();
+    return listed as { source: string };
+  };
+
+  /** Serving v0.5.0 from the deploy, with v0.5.1 tagged. */
+  const started = (suite = suiteWith()) => {
+    const l = liveFolder({ "v0.5.1": tree() });
+    const store = new Store();
+    const { w, poller } = world(loadSkills(seed("v0.5.0", "c050")), undefined, suite, undefined, { liveSkills: l.live, store });
+    tagged(w, { "v0.5.0": "c050", "v0.5.1": "c051" });
+    return { ...l, w, poller, store };
+  };
+
+  it("config: pins a ref or follows the tags, never both, and takes only owner/name", () => {
+    const skills = (s: unknown) => () => parseConfig({ suite: "x", services: [{ name: "a", mcp: "http://a" }], skills: s });
+    expect(skills({ repo: "me/s", auto_sync: true })().skills).toEqual({ repo: "me/s", auto_sync: true });
+    expect(skills({ repo: "me/s", ref: "v1.0.0" })().skills).toEqual({ repo: "me/s", ref: "v1.0.0" });
+    expect(skills({ repo: "me/s", ref: "v1.0.0", auto_sync: true })).toThrow(/both ref and auto_sync/);
+    expect(skills({ repo: "me/s" })).toThrow(/needs a ref/);
+    expect(skills({ repo: "me/s", auto_sync: false })).toThrow(/needs a ref/);
+    expect(skills({ repo: "../x", auto_sync: true })).toThrow(/owner\/name/);
+    expect(skills({ repo: "me/s?x=1", auto_sync: true })).toThrow(/owner\/name/);
+    expect(parseConfig(JSON.parse(fs.readFileSync("suites/authoring.json", "utf8"))).skills?.repo).toBe("jmajerus/authoring-skills");
+  });
+
+  it("serves a newer tag that passes the checks in the same poll, everywhere at once", async () => {
+    const { poller, live, dir, leftovers } = started();
+    const s = await poller.poll();
+    expect(poller.skills?.version).toMatchObject({ ref: "v0.5.1", commit: "c051" });
+    expect(s.skills?.version.ref).toBe("v0.5.1");
+    expect(s.skills?.upstream?.latest_tag).toMatchObject({ name: "v0.5.1", ahead: 0 });
+    expect(s.skills?.sync?.last_sync).toMatchObject({ from: "v0.5.0", to: "v0.5.1" });
+    expect(fs.readlinkSync(path.join(dir, "current"))).toBe("v0.5.1");
+    // The seed is kept beside it, so there's a tag to roll back to; nothing half-made is left.
+    expect(live.tags()).toEqual(["v0.5.1", "v0.5.0"]);
+    expect(leftovers()).toEqual([]);
+    expect(fs.existsSync(path.join(dir, "v0.5.1/README.md"))).toBe(false);
+    expect(skillIds(s)).toEqual([]);
+    expect(healthStatus(poller, "/nonexistent").skills).toMatchObject({ ref: "v0.5.1", commit: "c051" });
+    expect((await listSkills(poller)).source).toContain("v0.5.1");
+    expect(skillsPage(s, "test", { now: Date.parse(s.polled_at) })).toMatch(/Auto-synced from GitHub tags: moved from v0.5.0 to v0.5.1 <span[^>]*>just now<\/span>\./);
+  });
+
+  it("holds back a tag whose tools the skills' portal leaves out, until something changes", async () => {
+    const { w, poller, store, fetched, trees, live, leftovers } = started();
+    await poller.poll();
+    trees["v0.6.0"] = tree({ "a-mcp": ["one", "two"] });
+    tagged(w, { "v0.5.0": "c050", "v0.5.1": "c051", "v0.6.0": "c060" });
+    w.tick(61);
+    let s = await poller.poll();
+    expect(poller.skills?.version.ref).toBe("v0.5.1");
+    expect(fetched).toEqual(["v0.5.1", "v0.6.0"]);
+    expect(leftovers()).toEqual([]);
+    expect(live.tags()).not.toContain("v0.6.0");
+    const held = s.findings.find((f) => f.id === "skills:sync-blocked")!;
+    expect(held).toMatchObject({ severity: "drift", fix: "test-ops-mcp (portals.authoring)" });
+    expect(held.summary).toBe("Auto-sync is holding v0.6.0 back, still serving v0.5.1: the authoring portal's list leaves out a-mcp's two.");
+    expect(skillsPage(s, "test")).toContain("v0.6.0 held back");
+
+    // The hourly check finds the same commit, and nothing the checks rest on has changed: no download.
+    w.tick(61);
+    s = await poller.poll();
+    expect(fetched).toHaveLength(2);
+    expect(ids(s)).toContain("skills:sync-blocked");
+    // Poll now tries again.
+    await poller.pollByHand();
+    expect(fetched).toHaveLength(3);
+    expect(poller.skills?.version.ref).toBe("v0.5.1");
+
+    // A deploy that adds the tool to the portal's list: the next poll takes the tag, without a hand.
+    const { w: w2, poller: next } = world(loadActiveSkills("/nonexistent", live.dir), undefined, suiteWith(undefined, ["one", "two"]), undefined, { liveSkills: live, store });
+    tagged(w2, { "v0.5.0": "c050", "v0.5.1": "c051", "v0.6.0": "c060" });
+    expect(next.skills?.version.ref).toBe("v0.5.1");
+    s = await next.poll();
+    expect(next.skills?.version.ref).toBe("v0.6.0");
+    expect(fetched).toHaveLength(4);
+    expect(skillIds(s)).toEqual([]);
+    expect(store.skills().blocked).toBeUndefined();
+  });
+
+  it("holds back a tag that calls a tool its service doesn't list", async () => {
+    const { w, poller, trees, leftovers, dir } = started();
+    trees["v0.5.1"] = tree({ "a-mcp": ["one", "nine"] });
+    const s = await poller.poll();
+    expect(poller.skills?.version.ref).toBe("v0.5.0");
+    expect(fs.existsSync(path.join(dir, "current"))).toBe(false);
+    expect(leftovers()).toEqual([]);
+    expect(s.findings.find((f) => f.id === "skills:sync-blocked")).toMatchObject({
+      fix: "me/a-mcp; or me/skills",
+      summary: "Auto-sync is holding v0.5.1 back, still serving v0.5.0: a-mcp doesn't list nine.",
+    });
+    // A service that's down still counts with its last good listing.
+    w.health = new Error("down");
+    w.tools["http://a/mcp"] = new Error("down");
+    expect((await poller.pollByHand()).findings.map((f) => f.id)).toContain("skills:sync-blocked");
+    expect(poller.skills?.version.ref).toBe("v0.5.0");
+  });
+
+  it("refuses a tag with a link out of the tree, and leaves current alone", async () => {
+    const { w, poller, trees, leftovers, live } = started();
+    await poller.poll();
+    trees["v0.5.2"] = tree(undefined, true);
+    tagged(w, { "v0.5.0": "c050", "v0.5.1": "c051", "v0.5.2": "c052" });
+    const s = await poller.pollByHand();
+    expect(live.current()).toBe("v0.5.1");
+    expect(poller.skills?.version.ref).toBe("v0.5.1");
+    expect(leftovers()).toEqual([]);
+    expect(live.tags()).toEqual(["v0.5.1", "v0.5.0"]);
+    expect(s.findings.find((f) => f.id === "skills:sync-blocked")?.summary).toMatch(/holding v0\.5\.2 back, still serving v0\.5\.1: .*links outside the skills/);
+  });
+
+  it("rolls back on /admin, skips the tag rolled back from, and resumes on a newer tag or by hand", async () => {
+    const { w, poller, trees, store, dir } = started();
+    await poller.poll();
+    const server = await serveHttp(poller, { host: "127.0.0.1", port: 0, stateDir: "/nonexistent", access: NO_TEAM });
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const post = (p: string, origin = base) => fetch(`${base}${p}`, { method: "POST", redirect: "manual", headers: { origin } });
+    try {
+      expect(await (await fetch(`${base}/admin`)).text()).toContain("Roll back skills to v0.5.0");
+      expect((await post("/admin/skills/rollback", "http://elsewhere")).status).toBe(403);
+      expect((await fetch(`${base}/admin/skills/rollback`)).status).toBe(405);
+
+      const back = await post("/admin/skills/rollback");
+      expect(back.status).toBe(303);
+      expect(back.headers.get("location")).toBe("/admin");
+      expect(poller.skills?.version.ref).toBe("v0.5.0");
+      expect(fs.readlinkSync(path.join(dir, "current"))).toBe("v0.5.0");
+      expect(store.skills()).toMatchObject({ skip_tag: "v0.5.1", last_sync: { from: "v0.5.1", to: "v0.5.0", rollback: true } });
+      let s = poller.snapshot!;
+      expect(s.findings.find((f) => f.id === "skills:sync-paused")?.summary).toBe("Auto-sync skipped v0.5.1 after rollback; resume on /admin or ship a newer tag.");
+      const admin = await (await fetch(`${base}/admin`)).text();
+      expect(admin).toContain("Resume auto-sync (v0.5.1)");
+      expect(admin).not.toContain("Roll back skills to");
+      expect(await (await fetch(`${base}/skills`)).text()).toContain("v0.5.1 skipped");
+      // Polls keep it there.
+      w.tick(61);
+      expect((await poller.pollByHand()).skills?.version.ref).toBe("v0.5.0");
+
+      // Resume: the tag is taken again (fetched afresh, over the copy kept).
+      expect((await post("/admin/skills/resume")).status).toBe(303);
+      expect(poller.skills?.version.ref).toBe("v0.5.1");
+      expect(store.skills().skip_tag).toBeUndefined();
+      expect(ids(poller.snapshot!)).not.toContain("skills:sync-paused");
+
+      // Rolled back again, a newer tag ends the skip by itself.
+      await post("/admin/skills/rollback");
+      expect(poller.skills?.version.ref).toBe("v0.5.0");
+      trees["v0.5.2"] = tree();
+      tagged(w, { "v0.5.0": "c050", "v0.5.1": "c051", "v0.5.2": "c052" });
+      w.tick(61);
+      s = await poller.poll();
+      expect(s.skills?.version.ref).toBe("v0.5.2");
+      expect(store.skills().skip_tag).toBeUndefined();
+      expect(skillIds(s)).toEqual([]);
+    } finally {
+      server.close();
+    }
+    // With nothing below it, there's no button and the route says so.
+    const lone = world(loadSkills(seed("v0.5.0", "c050")), undefined, suiteWith(), undefined, { liveSkills: liveFolder({}).live });
+    const loneServer = await serveHttp(lone.poller, { host: "127.0.0.1", port: 0, stateDir: "/nonexistent", access: NO_TEAM });
+    const loneBase = `http://127.0.0.1:${(loneServer.address() as AddressInfo).port}`;
+    try {
+      const r = await fetch(`${loneBase}/admin/skills/rollback`, { method: "POST", headers: { origin: loneBase } });
+      expect(r.status).toBe(409);
+    } finally {
+      loneServer.close();
+    }
+  });
+
+  it("a second rollback keeps skipping the first tag rolled back from", async () => {
+    const { w, poller, trees, store } = started();
+    await poller.poll();
+    trees["v0.5.2"] = tree();
+    tagged(w, { "v0.5.0": "c050", "v0.5.1": "c051", "v0.5.2": "c052" });
+    await poller.pollByHand();
+    expect(poller.skills?.version.ref).toBe("v0.5.2");
+    await poller.rollbackSkills();
+    await poller.pollByHand();
+    expect(poller.skills?.version.ref).toBe("v0.5.1");
+    expect(store.skills().skip_tag).toBe("v0.5.2");
+    // v0.5.1 is bad too: back to v0.5.0, and the poll after it (as the route runs) doesn't take v0.5.2 again.
+    await poller.rollbackSkills();
+    const s = await poller.pollByHand();
+    expect(poller.skills?.version.ref).toBe("v0.5.0");
+    expect(store.skills().skip_tag).toBe("v0.5.2");
+    expect(ids(s)).toContain("skills:sync-paused");
+  });
+
+  it("starts on the later of the deploy's copy and the synced one, and a rollback outlasts a restart", async () => {
+    const { poller, dir } = started();
+    await poller.poll(); // dir: v0.5.0 (the seed, kept) and v0.5.1, current → v0.5.1
+    const ref = (s: SkillSet | undefined) => s?.version.ref;
+    expect(ref(loadActiveSkills(seed("v0.5.0", "c050"), dir))).toBe("v0.5.1");
+    expect(loadActiveSkills(seed("v0.5.1", "c051"), dir)?.dir).toBe(path.join(dir, "v0.5.1")); // a tie: the synced copy
+    expect(ref(loadActiveSkills(seed("v0.6.0", "c060"), dir))).toBe("v0.6.0"); // a deploy carrying a later tag
+    expect(ref(loadActiveSkills(seed("v0.5.0", "c050"), undefined))).toBe("v0.5.0");
+    expect(ref(loadActiveSkills(seed("v0.5.0", "c050"), path.join(dir, "nothing-here")))).toBe("v0.5.0");
+    // A synced copy that doesn't read back: the seed.
+    fs.rmSync(path.join(dir, "v0.5.1/version.json"));
+    expect(ref(loadActiveSkills(seed("v0.5.0", "c050"), dir))).toBe("v0.5.0");
+    // Rolled back to v0.5.0 from v0.5.1: a seed at v0.5.1 doesn't undo it at the next start; one at v0.6.0 does.
+    new LiveSkills(dir).point("v0.5.0");
+    expect(ref(loadActiveSkills(seed("v0.5.1", "c051"), dir, "v0.5.1"))).toBe("v0.5.0");
+    expect(ref(loadActiveSkills(seed("v0.6.0", "c060"), dir, "v0.5.1"))).toBe("v0.6.0");
+  });
+
+  it("keeps the three latest synced tags and the one served", async () => {
+    const { w, poller, trees, live } = started();
+    for (const [i, tag] of ["v0.5.1", "v0.5.2", "v0.5.3", "v0.5.4"].entries()) {
+      trees[tag] = tree();
+      tagged(w, Object.fromEntries([["v0.5.0", "c050"], ...["v0.5.1", "v0.5.2", "v0.5.3", "v0.5.4"].slice(0, i + 1).map((t) => [t, `c${t.replaceAll(/\D/g, "")}`])]));
+      w.tick(61);
+      await poller.poll();
+    }
+    expect(poller.skills?.version.ref).toBe("v0.5.4");
+    expect(live.tags()).toEqual(["v0.5.4", "v0.5.3", "v0.5.2"]);
+  });
+
+  it("tries a failed download again hourly, and says so only once it has lasted", async () => {
+    const store = new Store();
+    const live = new LiveSkills(fs.mkdtempSync(path.join(os.tmpdir(), "ops-live-")), { extract: async () => { throw new SyncError("GitHub: HTTP 502", "download"); } });
+    const { w: w2, poller: p2 } = world(loadSkills(seed("v0.5.0", "c050")), undefined, suiteWith(), undefined, { liveSkills: live, store });
+    tagged(w2, { "v0.5.0": "c050", "v0.5.1": "c051" });
+    await p2.poll();
+    expect(store.skills().failed).toMatchObject({ tag: "v0.5.1", error: "GitHub: HTTP 502" });
+    expect(ids(p2.snapshot!)).not.toContain("skills:sync-failed");
+    w2.tick(121);
+    expect(ids(await p2.poll())).toContain("skills:sync-failed");
+    expect(p2.skills?.version.ref).toBe("v0.5.0");
+  });
+
+  it("with a pinned ref, never syncs, and a newer tag is a finding to bump it", async () => {
+    const { poller, fetched } = started(suiteWith({ repo: "me/skills", ref: "v0.5.0" }));
+    const s = await poller.poll();
+    expect(fetched).toEqual([]);
+    expect(poller.skills?.version.ref).toBe("v0.5.0");
+    expect(s.skills?.sync).toBeUndefined();
+    expect(skillIds(s)).toEqual(["skills:newer-tag"]);
+    expect(dashboardPage(s, "test", { admin: true })).not.toContain("/admin/skills/");
+  });
+
+  it("refuses a skill folder that is a link, and a tools-used.json of the wrong shape", async () => {
+    const { w, poller, trees, live, leftovers } = started();
+    await poller.poll();
+    const linked = tree();
+    fs.renameSync(path.join(linked, "survey"), path.join(path.dirname(linked), "survey-elsewhere"));
+    fs.symlinkSync("../survey-elsewhere", path.join(linked, "survey"));
+    const shapes: [string, unknown][] = [["v0.5.2", []], ["v0.5.3", {}], ["v0.5.4", { "a-mcp": "one" }], ["v0.5.5", { "a-mcp": ["one"], named_only: ["x"] }]];
+    const cases: [string, string, RegExp][] = [["v0.5.6", linked, /links to a folder; a skill must be a folder of its own/]];
+    for (const [tag, shape] of shapes) {
+      const dir = tree();
+      fs.writeFileSync(path.join(dir, "tools-used.json"), JSON.stringify(shape));
+      cases.unshift([tag, dir, /tools-used\.json (must be|names no service|a-mcp must list|named_only must be)/]);
+    }
+    const all: Record<string, string> = { "v0.5.0": "c050", "v0.5.1": "c051" };
+    for (const [tag, dir, why] of cases.sort(([a], [b]) => a.localeCompare(b))) {
+      trees[tag] = dir;
+      all[tag] = `c${tag.replaceAll(/\D/g, "")}`;
+      tagged(w, all);
+      const s = await poller.pollByHand();
+      expect(poller.skills?.version.ref).toBe("v0.5.1");
+      expect(s.findings.find((f) => f.id === "skills:sync-blocked")?.summary).toMatch(why);
+    }
+    expect(live.current()).toBe("v0.5.1");
+    expect(leftovers()).toEqual([]);
+  });
+
+  it("doesn't serve a new tag when the one it replaces can't be kept to roll back to", async () => {
+    class NoRoom extends LiveSkills { protected override adopt(): void { throw new Error("ENOSPC: no space left on device"); } }
+    const dir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "ops-live-")), "skills");
+    const live = new NoRoom(dir, { extract: async () => tree() });
+    const store = new Store();
+    const { w, poller } = world(loadSkills(seed("v0.5.0", "c050")), undefined, suiteWith(), undefined, { liveSkills: live, store });
+    tagged(w, { "v0.5.0": "c050", "v0.5.1": "c051" });
+    await poller.poll();
+    expect(poller.skills?.version.ref).toBe("v0.5.0");
+    expect(live.current()).toBeUndefined();
+    expect(live.tags()).toEqual([]);
+    expect(fs.readdirSync(dir).filter((n) => n.startsWith("."))).toEqual([]);
+    expect(store.skills().failed?.error).toBe("v0.5.0 can't be kept to roll back to: ENOSPC: no space left on device");
+  });
+
+  it("fetches GitHub's tarball, and refuses one with a link out of the tree", async () => {
+    const tarOf = (dir: string) => {
+      const out = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "ops-tar-")), "t.tar.gz");
+      execFileSync("tar", ["czf", out, "-C", path.dirname(dir), path.basename(dir)]);
+      return fs.readFileSync(out);
+    };
+    const asked: string[] = [];
+    const fetchOf = (body: Buffer) => (async (url: string | URL | Request) => { asked.push(String(url)); return new Response(new Uint8Array(body)); }) as typeof fetch;
+    const liveDir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "ops-live-")), "skills");
+    const got = await fetchAndMaterializeTag("me/skills", "v0.5.1", "c051", liveDir, { fetch: fetchOf(tarOf(tree())) });
+    expect(asked).toEqual(["https://api.github.com/repos/me/skills/tarball/refs/tags/v0.5.1"]);
+    expect(got.skills.version).toMatchObject({ repo: "me/skills", ref: "v0.5.1", commit: "c051" });
+    expect(got.skills.skills.map((k) => k.name)).toEqual(["survey"]);
+    expect(path.basename(got.dir)).toMatch(/^\.staging-v0\.5\.1-/);
+
+    // A link to a file outside the repository's own folder (the tarball holds it beside that folder).
+    const error = await fetchAndMaterializeTag("me/skills", "v0.5.2", "c052", liveDir, { fetch: fetchOf(tarOf(tree(undefined, true))) }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(SyncError);
+    expect((error as SyncError).kind).toBe("tree");
+    expect(fs.readdirSync(liveDir).filter((n) => n.includes("v0.5.2"))).toEqual([]);
+    // A download that fails is the network's fault, not the tag's: tried again later.
+    const failing = (async () => new Response("no", { status: 502 })) as unknown as typeof fetch;
+    expect(await fetchAndMaterializeTag("me/skills", "v0.5.3", "c053", liveDir, { fetch: failing }).catch((e: SyncError) => e.kind)).toBe("download");
   });
 });

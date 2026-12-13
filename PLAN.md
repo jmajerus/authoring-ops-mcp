@@ -71,7 +71,7 @@ and all of these except papers' eight intake tools and provenance's one.
 | Is each service up, and what is it running? | **authoring-ops-mcp** | built |
 | Which tools each service lists, and whether the skills' tools still exist | **authoring-ops-mcp** | built; moved from holdings-mcp |
 | Suite-level guidance for an agent (which server does what) | **authoring-ops-mcp** | built; the text is in the suite config |
-| Serving the skills to clients that can't install them | **authoring-ops-mcp** | built; a copy pinned at deploy |
+| Serving the skills to clients that can't install them | **authoring-ops-mcp** | built; follows the skills' release tags at run time, behind a safety gate, with rollback on `/admin` |
 | Is each subscriber current on the terminology? | terminology-mcp (registry) | ops-mcp reads and shows it |
 | Do works, keys, quotes, and anchors agree between services? | holdings-mcp | stays: those checks need holdings' mirror |
 | A service's own state (intake, uploads, jobs) | each service's admin UI | ops-mcp links to it |

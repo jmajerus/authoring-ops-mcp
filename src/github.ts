@@ -1,3 +1,5 @@
+import { compareTags, semverOf } from "./skill-tree.mjs";
+
 /**
  * How far a service's fork has drifted from the project it was forked from, read from GitHub's API: the fork's
  * branch against upstream's latest release and against upstream's default branch. For deciding when to rebase
@@ -108,7 +110,8 @@ export function forkLine(f: ForkState): string {
 /**
  * How the skills this release serves stand against their repository on GitHub: commits on its default branch not
  * yet served, and its highest vX.Y.Z tag. Tags, not releases: the skills repository tags without publishing
- * GitHub Releases. The ref stays pinned in the suite config; this only says when there's something newer.
+ * GitHub Releases. With a pinned ref this only says when there's something newer; with auto_sync the poller
+ * fetches the newer tag (skills-sync.ts).
  */
 export interface SkillsUpstream {
   ok: boolean;
@@ -120,18 +123,14 @@ export interface SkillsUpstream {
   latest_tag?: { name: string; commit: string } & Comparison;
 }
 
-/** "v1.2.3" as numbers, or undefined for anything else (pre-releases included). */
-const semver = (tag: string) => { const m = tag.match(/^v(\d+)\.(\d+)\.(\d+)$/); return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : undefined; };
-
 /** The highest vX.Y.Z tag in a GET /repos/{repo}/tags answer. */
 export function highestTag(tags: unknown): { name: string; commit: string } | undefined {
-  let best: { name: string; commit: string; v: number[] } | undefined;
+  let best: { name: string; commit: string } | undefined;
   for (const t of Array.isArray(tags) ? tags : []) {
     if (!isObject(t) || typeof t.name !== "string" || !isObject(t.commit) || typeof t.commit.sha !== "string") continue;
-    const v = semver(t.name);
-    if (v && (!best || (v[0] - best.v[0] || v[1] - best.v[1] || v[2] - best.v[2]) > 0)) best = { name: t.name, commit: t.commit.sha, v };
+    if (semverOf(t.name) && (!best || compareTags(t.name, best.name) > 0)) best = { name: t.name, commit: t.commit.sha };
   }
-  return best && { name: best.name, commit: best.commit };
+  return best;
 }
 
 /**

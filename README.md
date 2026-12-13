@@ -8,9 +8,10 @@ The front door to the authoring suite behind the Authoring Portal (`suite_` ther
   how bad it is and who owns the fix. A page at `/` shows anyone how many need attention in each service; on
   the LAN each count opens the page that lists those findings, and `/admin` adds the errors.
 - **Skills.** It serves the [authoring skills](https://github.com/jmajerus/authoring-skills) to sessions that
-  have none installed, and checks that every tool the skills call is still listed by its service.
+  have none installed, follows the skills repository's release tags (each new one that passes a safety gate is
+  served without a deploy), and checks that every tool the skills call is still listed by its service.
 
-It reads and reports, and changes nothing. See [PLAN.md](PLAN.md) for what is built and what isn't, and
+It reads and reports, and changes no service: the one thing it writes is its own copy of the skills. See [PLAN.md](PLAN.md) for what is built and what isn't, and
 [docs/health-contract.md](docs/health-contract.md) for what it reads from each server.
 
 | | |
@@ -139,18 +140,35 @@ reconnect.
 
 ## Skills
 
-The server serves a copy of authoring-skills from `./skills` (`OPS_SKILLS`) and never fetches one at run time.
-`npm run skills` makes the copy at the ref the suite config pins; `--worktree` takes the checkout beside this
-one as it is, for development. The deploy makes it at the pinned ref, so that ref must exist in that checkout.
-To ship new skills, tag authoring-skills, change the ref in the suite config, and deploy. The deploy fetches the
-checkout's tags when the pinned ref isn't there yet, and copies the skills in before running the tests, so they
-check what ships.
+The suite config names the skills repository and either pins a ref (`"ref": "v0.5.0"`) or follows its release
+tags (`"auto_sync": true`), never both. The authoring suite follows the tags.
 
-The ref stays pinned, but the server asks GitHub hourly (or at once on a poll by hand) how the served commit stands
-against the skills repository: commits on its default branch not yet served, shown on the skills page and the
-overview's card but never a finding (work in progress), and its highest `vX.Y.Z` tag (tags, not GitHub Releases).
-A newer tag than the one served is drift, `skills:newer-tag`: bump `skills.ref` and deploy. `status` carries the
-same numbers under `skills.upstream`.
+Every release carries a copy of authoring-skills in `./skills` (`OPS_SKILLS`). `npm run skills` makes it at the
+pinned ref, or with `auto_sync` at the checkout's highest `vX.Y.Z` tag (it fetches the tags first); `--ref` names
+another, and `--worktree` takes the checkout beside this one as it is, for development. The deploy makes the copy
+before running the tests, so they check what ships.
+
+The server asks GitHub hourly (or at once on a poll by hand) how the served commit stands against the skills
+repository: commits on its default branch not yet served, shown on the skills page and the overview's card but
+never a finding (work in progress), and its highest `vX.Y.Z` tag (tags, not GitHub Releases). `status` carries the
+same numbers under `skills.upstream`. What happens with a newer tag depends on the config:
+
+- **Pinned** (`ref`): it's drift, `skills:newer-tag`. Bump `skills.ref` and deploy. The server never fetches skills.
+- **Following the tags** (`auto_sync`): the same poll downloads the tag's tarball from GitHub, copies it as
+  `npm run skills` would (the same code: `src/skill-tree.mjs`, which refuses a link out of the tree or to a
+  folder), and puts it through a safety gate: it must have skills and a `tools-used.json`, and every tool it calls
+  must be listed by its service (by the last good listing, if the service is down) and be in the skills' portal's
+  list. A tag that passes is served at once (the pages, `/health`, and `list_skills` in that same poll); you only
+  touch this repository when a skill needs a tool added to a portal. A tag held back is `skills:sync-blocked`,
+  naming the tools and who can add them; it isn't fetched again until a service's tools or the portal list change,
+  or on **Poll now**. A download that fails is tried hourly, and is `skills:sync-failed` after two hours.
+
+  The synced copies live in `OPS_SKILLS_LIVE` (default: `skills/` beside `OPS_STATE`, so
+  `/var/lib/authoring-ops-mcp/skills` on the LXC): one folder per tag and a `current` link, switched atomically,
+  with the three latest tags and the one served kept. At start the server serves the later of the release's copy
+  and `current`. `/admin` has **Roll back skills to** the synced tag below the one served (the release's copy is
+  kept there too, so the first sync can be undone); tags up to the one rolled back from are then skipped
+  (`skills:sync-paused`), across restarts, until a later tag ships or **Resume auto-sync** is pressed.
 
 The copy includes `tools-used.json`, the tools the skills call by service. Each poll compares it with what
 every service lists, so a renamed or retired tool shows up as a finding before a skill trips over it. Its
@@ -176,6 +194,7 @@ skills repository.
 | `/favicon.svg` | anyone | the pages' icon: a heartbeat on deep teal, in the siblings' style |
 | `/admin` | LAN | everything on one page (services, tool counts, subscribers, skills), with what each failing source said, the services' admin pages, the holdings worklist, and **Poll now** (checks everything at once, then says which findings it opened and closed) |
 | `POST /admin/poll` | LAN | the admin page's button: poll now, then back to `/admin`. Only with a browser's word that it came from this server's page (`Origin` or `Sec-Fetch-Site`) |
+| `POST /admin/skills/rollback`, `/admin/skills/resume` | LAN | with `skills.auto_sync`, the admin page's buttons: serve the synced tag below the one served and skip the one rolled back from, or take the latest tag again; then poll and go back to `/admin`. The same check as `/admin/poll` |
 | `/health` | LAN | this server's own health, under the contract, with the skills ref it carries |
 | `/api/status` | LAN | the last poll in full, as JSON |
 | `POST /api/poll` | LAN | poll now (after a deploy, say), listing every service's tools afresh, answering with the poll. For curl and scripts; refused when a browser says another site sent it |
