@@ -77,59 +77,53 @@ export function copySkillTree(source, out) {
   return { skills, tools_used: toolsUsed };
 }
 
-/** The sections of tools-used.json, each { service: [tool, ...] }. */
-const SECTIONS = ["core", "extended", "mentioned"];
-
 /** @param {unknown} v @returns {v is Record<string, unknown>} */
 const isMap = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 
+/** @param {unknown} v @returns {v is string[]} */
+const isNames = (v) => Array.isArray(v) && v.length > 0 && v.every((t) => typeof t === "string" && /^[a-z][a-z0-9_]*$/.test(t));
+
 /**
- * tools-used.json's three sections: `core`, the tools the skills call through their own portal (authoring);
- * `extended`, those they call through another portal added beside it (authoring-ext); and `mentioned`, those their
- * text names but no skill calls (to tell the owner a tool exists). A file from before the sections (tags up to
- * v0.5.1) has the core services at its top level and `named_only` for `mentioned`; it reads the same. Undefined
- * for anything that isn't an object. Shape errors are toolsUsedError's.
+ * tools-used.json read into its two lists, { service: [tool, ...] } each: `used`, the tools the skills call, and
+ * `mentioned`, those their text names but no skill calls, to tell the owner a tool exists (undefined when there are
+ * none). Which portal a tool is in is the suite config's to say, not this file's. Undefined for a file with no
+ * `used` section, so it reads as no list, not an empty one; entries that aren't lists are passed over. Shape errors are toolsUsedError's.
  * @param {unknown} raw
- * @returns {{ core: unknown, extended?: unknown, mentioned?: unknown } | undefined}
+ * @returns {{ used: Record<string, string[]>, mentioned?: Record<string, string[]> } | undefined}
  */
 export function toolSections(raw) {
-  if (!isMap(raw)) return undefined;
-  if (raw.core !== undefined) return { core: raw.core, extended: raw.extended, mentioned: raw.mentioned };
-  const { named_only, extended, ...core } = raw;
-  return { core, extended, mentioned: named_only };
+  if (!isMap(raw) || !isMap(raw.used)) return undefined;
+  /** @param {unknown} value */
+  const lists = (value) => Object.fromEntries(Object.entries(isMap(value) ? value : {})
+    .filter(([, tools]) => Array.isArray(tools)).map(([service, tools]) => [service, /** @type {unknown[]} */ (tools).map(String)]));
+  const mentioned = lists(raw.mentioned);
+  return { used: lists(raw.used), ...(Object.keys(mentioned).length ? { mentioned } : {}) };
 }
 
 /**
- * What's wrong with tools-used.json's shape, or undefined: `core` must map at least one service to tool names;
- * `extended` and `mentioned`, when there, map services the same way; and a tool is in one section only. The file is
- * in sections or in the shape from before them (toolSections), not a mix. Anything else would read as an empty
- * list, and a check against an empty list passes whatever the skills call.
+ * What's wrong with tools-used.json's shape, or undefined: `used` must map at least one service to tool names;
+ * `mentioned`, when there, maps services the same way; nothing else is in the file; and a tool is listed once.
+ * Anything else would read as an empty list, and a check against an empty list passes whatever the skills call.
  * @param {unknown} raw
  * @returns {string | undefined}
  */
 export function toolsUsedError(raw) {
-  /** @param {unknown} v @returns {v is string[]} */
-  const isNames = (v) => Array.isArray(v) && v.length > 0 && v.every((t) => typeof t === "string" && /^[a-z][a-z0-9_]*$/.test(t));
-  if (!isMap(raw)) return "must be { core: { service: [tool, ...] }, extended: {...}, mentioned: {...} }";
-  if (raw.core !== undefined) {
-    const stray = Object.keys(raw).find((k) => !SECTIONS.includes(k));
-    if (stray) return `has ${JSON.stringify(stray)} beside core: its sections are core, extended, and mentioned`;
-  } else if (raw.mentioned !== undefined) {
-    return "has mentioned but no core: its sections are core, extended, and mentioned";
-  }
-  const sections = /** @type {{ core: unknown, extended?: unknown, mentioned?: unknown }} */ (toolSections(raw));
+  if (!isMap(raw)) return "must be { used: { service: [tool, ...] }, mentioned: { service: [tool, ...] } }";
+  const stray = Object.keys(raw).find((k) => k !== "used" && k !== "mentioned");
+  if (stray) return `has ${JSON.stringify(stray)}: its sections are used and mentioned`;
+  if (raw.used === undefined) return "has no used section";
   /** @type {Map<string, string>} the section each service's tool was first seen in */
   const seen = new Map();
-  for (const section of SECTIONS) {
-    const by = sections[/** @type {"core" | "extended" | "mentioned"} */ (section)];
+  for (const section of ["used", "mentioned"]) {
+    const by = raw[section];
     if (by === undefined) continue;
     if (!isMap(by)) return `${section} must be { service: [tool, ...] }`;
-    if (section === "core" && !Object.keys(by).length) return "names no service in core";
+    if (section === "used" && !Object.keys(by).length) return "names no service in used";
     for (const [service, tools] of Object.entries(by)) {
       if (!isNames(tools)) return `${section}.${service} must list tool names`;
       for (const tool of tools) {
         const before = seen.get(`${service} ${tool}`);
-        if (before) return `has ${service}'s ${tool} twice (${before} and ${section})`;
+        if (before) return `has ${service}'s ${tool} twice (${before === section ? `in ${section}` : `${before} and ${section}`})`;
         seen.set(`${service} ${tool}`, section);
       }
     }

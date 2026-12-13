@@ -24,12 +24,9 @@ export interface SkillSet {
   dir: string;
   version: SkillsVersion;
   skills: Skill[];
-  /** tools-used.json's core: the tools the skills call through their own portal, by service. Undefined when that
-   *  ref has no such file. */
+  /** tools-used.json's used: the tools the skills call, by service, whichever portal they're in (the suite config
+   *  says that). Undefined when that ref has no such file. */
   toolsUsed?: Record<string, string[]>;
-  /** tools-used.json's extended: tools the skills call through another portal than theirs (authoring-ext, added
-   *  beside it), by service. Checked like toolsUsed, but needed in some portal, not in the skills' own. */
-  toolsExtended?: Record<string, string[]>;
   /** tools-used.json's mentioned: tools the skills' text names but no skill calls (to tell the owner a tool exists),
    *  by service. Watched for renames, but no skill needs them in a portal. */
   toolsMentioned?: Record<string, string[]>;
@@ -73,67 +70,41 @@ export function loadSkills(dir: string): SkillSet | undefined {
       mentioned: [...all].sort(), own: [...own].sort(),
     };
   });
-  let toolsUsed: Record<string, string[]> | undefined, toolsMentioned: Record<string, string[]> | undefined, toolsExtended: Record<string, string[]> | undefined;
-  // A section as { service: [tool, ...] } (lists only), or undefined when it's absent or holds nothing.
-  const section = (value: unknown) => {
-    if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
-    const by = Object.fromEntries(Object.entries(value).filter(([, tools]) => Array.isArray(tools)).map(([service, tools]) => [service, (tools as unknown[]).map(String)]));
-    return Object.keys(by).length ? by : undefined;
-  };
+  let toolsUsed: Record<string, string[]> | undefined, toolsMentioned: Record<string, string[]> | undefined;
   try {
     const sections = toolSections(JSON.parse(fs.readFileSync(path.join(dir, "tools-used.json"), "utf8")));
-    if (sections) {
-      toolsUsed = section(sections.core) ?? {};
-      toolsExtended = section(sections.extended);
-      toolsMentioned = section(sections.mentioned);
-    }
+    toolsUsed = sections?.used;
+    toolsMentioned = sections?.mentioned;
   } catch { /* A ref from before the file existed: the drift check says so instead of passing. */ }
   const groups = readGroups(dir);
   return {
-    dir, version, skills, ...(toolsUsed ? { toolsUsed } : {}), ...(toolsExtended ? { toolsExtended } : {}), ...(toolsMentioned ? { toolsMentioned } : {}),
+    dir, version, skills, ...(toolsUsed ? { toolsUsed } : {}), ...(toolsMentioned ? { toolsMentioned } : {}),
     mentioned: [...mentioned].sort(), ...(groups ? { groups } : {}),
   };
 }
 
-/** Which section of tools-used.json a tool is in: called through the skills' portal, through another, or only named. */
-export type ToolSection = "core" | "extended" | "mentioned";
+/** How the skills relate to a tool, as tools-used.json says: they call it, or their text only names it. */
+export type ToolUsage = "used" | "mentioned";
 
-/** What each section means, for a cell's title on the pages. */
-export const SECTION_TITLES: Record<ToolSection, string> = {
-  core: "core: the skills call it through their own portal",
-  extended: "extended: the skills call it through another portal, added beside theirs",
-  mentioned: "mentioned: the skills' text names it, but no skill calls it",
-};
-
-/** Each tool tools-used.json has, by service, with its section. */
-export function toolSectionMap(set: Pick<SkillSet, "toolsUsed" | "toolsExtended" | "toolsMentioned"> | undefined): Record<string, Record<string, ToolSection>> {
-  const map: Record<string, Record<string, ToolSection>> = {};
-  const add = (by: Record<string, string[]> | undefined, section: ToolSection) => {
-    for (const [service, tools] of Object.entries(by ?? {})) for (const tool of tools) (map[service] ??= {})[tool] ??= section;
+/** Each tool tools-used.json has, by service, with its usage. */
+export function toolUsageMap(set: Pick<SkillSet, "toolsUsed" | "toolsMentioned"> | undefined): Record<string, Record<string, ToolUsage>> {
+  const map: Record<string, Record<string, ToolUsage>> = {};
+  const add = (by: Record<string, string[]> | undefined, usage: ToolUsage) => {
+    for (const [service, tools] of Object.entries(by ?? {})) for (const tool of tools) (map[service] ??= {})[tool] ??= usage;
   };
-  add(set?.toolsUsed, "core");
-  add(set?.toolsExtended, "extended");
+  add(set?.toolsUsed, "used");
   add(set?.toolsMentioned, "mentioned");
   return map;
 }
 
-/** Every tool the skills call, by service: through their own portal (core) and through another (extended). */
-export function calledTools(set: Pick<SkillSet, "toolsUsed" | "toolsExtended"> | undefined): Record<string, string[]> {
-  const all: Record<string, string[]> = {};
-  for (const by of [set?.toolsUsed, set?.toolsExtended]) {
-    for (const [service, tools] of Object.entries(by ?? {})) all[service] = [...new Set([...(all[service] ?? []), ...tools])];
-  }
-  return all;
-}
-
 /**
- * The portals besides the skills' own that a skill needs: those holding the extended tools its SKILL.md names. Empty
- * for a skill that works in the skills' portal alone.
+ * The portals besides the skills' own that a skill needs: those the suite config puts the tools it calls in (the
+ * used tools its SKILL.md names). Empty for a skill that works in the skills' portal alone.
  */
 export function extraPortals(config: SuiteConfig, set: SkillSet, skill: Skill): string[] {
   const home = skillsPortal(config)?.name;
   const names = new Set<string>();
-  for (const [service, tools] of Object.entries(set.toolsExtended ?? {})) {
+  for (const [service, tools] of Object.entries(set.toolsUsed ?? {})) {
     for (const tool of tools.filter((t) => skill.own.includes(t))) {
       const portal = portalOf(config, service, tool)?.name;
       if (portal && portal !== home) names.add(portal);

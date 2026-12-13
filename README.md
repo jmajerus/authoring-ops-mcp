@@ -40,9 +40,9 @@ uses that copy instead.
 | A deploy from a branch other than main, or from a checkout with uncommitted changes | drift | its `/health` (`deployed`) |
 | A terminology subscriber that is blocked, behind for too long, or gone quiet | fail / drift | terminology-mcp's subscriber registry |
 | A cross-service check with items waiting on the worklist: one line for each service whose data the fix changes, counting its items and linked to the worklist of just those (`?owner=`). From a feed without per-owner counts, one line a check, credited to the first service its fix names | as the check says | holdings-mcp's `/api/checks` |
-| A tool the skills call that its service no longer lists (`extended` ones too), or one they name that `tools-used.json` misses (in `core`, `extended`, or `mentioned`) | fail / drift | the skills' `tools-used.json`, against each listing |
+| A tool the skills call that its service no longer lists, or one they name that `tools-used.json` misses (in neither `used` nor `mentioned`) | fail / drift | the skills' `tools-used.json`, against each listing |
 | More tools across the suite than `tool_budget`, when the suite config sets one | drift | the listings |
-| A tool the skills call that their portal leaves out (an `extended` one: that no portal has); one a portal's list names that its service doesn't list; one a service lists that no portal has | drift | the skills' `tools-used.json` and the listings, against the suite config |
+| A tool the skills call that no portal's list has; one a portal's list names that its service doesn't list; one a service lists that no portal has | drift | the skills' `tools-used.json` and the listings, against the suite config |
 | A portal Cloudflare doesn't have, one exposing tools its list leaves out or leaving off tools it has, a server it links that the suite doesn't know, or Cloudflare's copy of a service's tools out of date | drift | Cloudflare's API, with a read-only token |
 | A service's numbers that can't be read for five minutes | drift | its `stats` source |
 | Commits on a fork's branch that the service doesn't run yet (after an hour), or a service running a commit that isn't on its branch | drift | GitHub, against the commit read from the service's server |
@@ -88,7 +88,7 @@ portals share no tools: a client adds a portal to get its tools, and never gets 
   `publishing` sends work out; `ops` runs the suite.
 
 A tool you keep adding `authoring-ext` for while writing belongs in `reading`. These are findings:
-- a tool the skills call that the skills' portal leaves out, or an `extended` one (below) that no portal's list has;
+- a tool the skills call that no portal's list has (in either portal, it's reachable);
 - a tool a portal's list names that its service no longer lists;
 - a tool a service lists that no portal's list has, such as one a deploy added, until someone decides where it goes.
 - text in the skills' portal that names a tool only another portal has: a server's instructions, or the description
@@ -157,8 +157,8 @@ same numbers under `skills.upstream`. What happens with a newer tag depends on t
 - **Following the tags** (`auto_sync`): the same poll downloads the tag's tarball from GitHub, copies it as
   `npm run skills` would (the same code: `src/skill-tree.mjs`, which refuses a link out of the tree or to a
   folder), and puts it through a safety gate: it must have skills and a `tools-used.json`, and every tool it calls
-  must be listed by its service (by the last good listing, if the service is down) and be in the skills' portal's
-  list (an `extended` tool: in any portal's list). A tag that passes is served at once (the pages, `/health`, and `list_skills` in that same poll); you only
+  must be listed by its service (by the last good listing, if the service is down) and be in some portal's list.
+  A tag that passes is served at once (the pages, `/health`, and `list_skills` in that same poll); you only
   touch this repository when a skill needs a tool added to a portal. A tag held back is `skills:sync-blocked`,
   naming the tools and who can add them; it isn't fetched again until a service's tools or the portal list change,
   or on **Poll now**. A download that fails is tried hourly, and is `skills:sync-failed` after two hours.
@@ -170,30 +170,29 @@ same numbers under `skills.upstream`. What happens with a newer tag depends on t
   kept there too, so the first sync can be undone); tags up to the one rolled back from are then skipped
   (`skills:sync-paused`), across restarts, until a later tag ships or **Resume auto-sync** is pressed.
 
-The copy includes `tools-used.json`, the tools the skills name, by service, in three sections. Each poll compares
+The copy includes `tools-used.json`, the tools the skills name, by service, in two sections. Each poll compares
 it with what every service lists, so a renamed or retired tool shows up as a finding before a skill trips over it.
 
 ```json
 {
-  "core":      { "corpus-mcp": ["search_corpus", "read_book"] },
-  "extended":  { "zotero-mcp": ["zotero_get_collections"] },
+  "used":      { "corpus-mcp": ["search_corpus", "read_book"], "papers-mcp": ["intake_worklist"] },
   "mentioned": { "corpus-mcp": ["request_open_book"] }
 }
 ```
 
-- `core`: tools the skills call through their own portal. The skills' portal (`authoring`) must have each one
-  (`portal-list:skill`), and a tool its service drops is a broken skill (`skills:missing`, fail).
-- `extended`: tools the skills call through another portal, one a client adds beside the skills'
-  (`authoring-ext`), so they needn't all crowd into `authoring`. They're checked against the services like `core`,
-  but only need to be in some portal's list: one in none is `portal-list:skill-ext`. A skill whose `SKILL.md` names
-  one carries the portal it's in, as `+ authoring-ext` on the skills page and `extra_portals` in `list_skills`, so a
-  session with only `authoring` knows before it starts.
-- `mentioned`: tools the skills' text names but no skill calls, such as one a skill tells the owner to use. They're
-  watched for renames (`skills:mentioned-missing`, drift, since only the text goes wrong), but no portal needs them.
+- `used`: tools the skills call. A tool its service drops is a broken skill (`skills:missing`, fail), and each must
+  be in some portal's list (`portal-list:skill` when it's in none).
+- `mentioned` (optional): tools the skills' text names but no skill calls, such as one a skill tells the owner to
+  use. They're watched for renames (`skills:mentioned-missing`, drift, since only the text goes wrong), but no
+  portal needs them.
 
-A tool is in one section only, and a tool a skill names that's in none is `skills:unwatched`. Tags up to v0.5.1 have
-the `core` services at the top level and `named_only` for `mentioned`; they read the same, but a file is in one
-shape or the other, not a mix.
+The file says nothing of portals: which portal a tool is in is the suite config's (`portals`) to say, so a tool can
+move between `authoring` and `authoring-ext` with no new skills tag. A skill whose `SKILL.md` names a used tool in
+a portal besides the skills' own carries that portal, as `+ authoring-ext` on the skills page and `extra_portals`
+in `list_skills`, so a session with only `authoring` knows before it starts.
+
+A tool is in one section only, and a tool a skill names that's in neither is `skills:unwatched`. The file holds
+nothing but these two sections: tags before them (up to v0.7.0) are refused, by `npm run skills` and by auto-sync.
 
 The copy also includes `skill-groups.json`, when the ref has one: the skills in named groups (`{ "groups": [{
 "name": "Writing", "about": "...", "skills": ["portal-article", ...] }] }`), in the order they're shown. The skills
@@ -208,8 +207,8 @@ skills repository.
 | `/` | anyone | the public overview: services and findings by owner, and a card for each other tab with its count and how it stands. No addresses, no error text, no links to anything writable. Every public page has the same row of tabs (Overview, Tools, Skills, Subscribers, and Admin on the LAN) |
 | `/skills` | anyone | the skills this release carries: what each does, the services it works through, and whether the tools it calls are still listed |
 | `/subscribers` | anyone | each terminology subscriber: current, behind, or blocked, and when it last asked. Not what a blocked one said; that's on `/admin`. No page for a suite without a registry |
-| `/services/<name>` | anyone | one service's page: up or down, its version, its tools and each one's section of the skills' `tools-used.json`, its findings (summaries only), and, where another service keeps them, its numbers (for zotero-mcp, the library's items, collections, notes, and attachments from holdings-mcp's mirror; counts only, no library ID). The public page links here for a service with no public page of its own, such as zotero-mcp |
-| `/tools` | anyone | every tool the suite lists, as the suite config sorts it: counts by group and service, then a table for each group, with each tool's section of the skills' `tools-used.json` (`core`, `extended`, or `mentioned`) and any a list names that its service no longer lists. Tool names only |
+| `/services/<name>` | anyone | one service's page: up or down, its version, its tools, with the portal the suite config puts each in and whether the skills call it (✓) or only mention it, its findings (summaries only), and, where another service keeps them, its numbers (for zotero-mcp, the library's items, collections, notes, and attachments from holdings-mcp's mirror; counts only, no library ID). The public page links here for a service with no public page of its own, such as zotero-mcp |
+| `/tools` | anyone | every tool the suite lists, as the suite config sorts it: counts by group and service, then a table for each group, with whether the skills call each tool (✓) or only mention it, and any a list names that its service no longer lists. Tool names only |
 | `/favicon.svg` | anyone | the pages' icon: a heartbeat on deep teal, in the siblings' style |
 | `/admin` | LAN | everything on one page (services, tool counts, subscribers, skills), with what each failing source said, the services' admin pages, the holdings worklist, and **Poll now** (checks everything at once, then says which findings it opened and closed) |
 | `POST /admin/poll` | LAN | the admin page's button: poll now, then back to `/admin`. Only with a browser's word that it came from this server's page (`Origin` or `Sec-Fetch-Site`) |
