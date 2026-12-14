@@ -43,7 +43,8 @@ export interface Snapshot {
 }
 
 /** One workaround the skills carry, for the pages: as workarounds.json has it, and whether its issue is open. */
-export type WorkaroundRow = Workaround & { issue_state?: "open" | "closed" };
+/** issue_state_reason: GitHub's state_reason, given only for a closed issue (completed, not_planned, duplicate, or null). */
+export type WorkaroundRow = Workaround & { issue_state?: "open" | "closed"; issue_state_reason?: string | null };
 
 /** One portal, for the pages: what its list holds, and what Cloudflare said of it. */
 export interface PortalRow { name: string; hostname?: string; skills: boolean; groups: Record<string, number>; found?: boolean }
@@ -273,8 +274,9 @@ export class Poller {
         ...(upstream ? { upstream } : {}),
         ...(config.skills?.auto_sync ? { sync: this.syncView() } : {}),
         ...(this.skills.workarounds ? { workarounds: this.skills.workarounds.map((w): WorkaroundRow => {
-          const state = w.issue ? issues[w.issue]?.state : undefined;
-          return { ...w, ...(state ? { issue_state: state } : {}) };
+          const issue = w.issue ? issues[w.issue] : undefined;
+          return { ...w, ...(issue?.state ? { issue_state: issue.state } : {}),
+            ...(issue?.state === "closed" ? { issue_state_reason: issue.state_reason ?? null } : {}) };
         }) } : {}),
       } } : {}),
       findings,

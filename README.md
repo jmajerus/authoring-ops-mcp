@@ -225,10 +225,12 @@ worst first, then by how many skill files (`in`) carry them. A malformed file st
 
 Debt is shown, not alarmed on: each service's page has a Workarounds section (problem, what the skills do instead,
 what's wanted, the costs, the issue and whether it's open), its tools are marked in the tool tables, `/tools` counts
-them, the overview notes them beside the service, and `status` gives each service's count (`findings` with
+them, the overview notes them beside the service (with how many are ready to drop, or closed as not planned or a
+duplicate), and `status` gives each service's count (`findings` with
 `workarounds: true` gives the list). Findings fire only when something changes or wants a decision:
 `workarounds:tool-gone` (a tool an entry names is no longer listed), `workarounds:issue-closed` (its issue, read
-hourly from GitHub, is closed: drop the workaround if the tool now does what's wanted), and `workarounds:no-issue`
+hourly from GitHub, is closed: drop the workaround if the tool now does what's wanted; closed as not planned, decide
+whether it's an accepted limit or file a new issue; closed as a duplicate, point the entry at the issue that supersedes it), and `workarounds:no-issue`
 (a `silent-miss` or `degraded` one with no issue filed, owned by the service's repository, or its fork when it runs from one).
 
 ## What it serves

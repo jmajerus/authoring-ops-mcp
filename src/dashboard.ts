@@ -106,11 +106,25 @@ const workaroundsBy = (s: Snapshot) => {
  * not yet dropping it), so one ready to drop doesn't look like one still waiting.
  */
 function owedLine(owed: WorkaroundRow[]): string {
-  const n = owed.length, closed = owed.filter((w) => w.issue_state === "closed").length;
-  const count = `${n} workaround${n === 1 ? "" : "s"}`;
-  if (!closed) return count;
-  return n === 1 ? `${count}, issue closed, ready to drop` : `${count}, ${closed === n ? "all" : closed} ready to drop`;
+  const n = owed.length, count = `${n} workaround${n === 1 ? "" : "s"}`;
+  // Closed as not planned or a duplicate: a decision or a new link, not a removal.
+  const closedAs = (reason: string) => owed.filter((w) => w.issue_state === "closed" && w.issue_state_reason === reason).length;
+  const ready = owed.filter((w) => w.issue_state === "closed" && !OTHER_CLOSES.includes(w.issue_state_reason ?? "")).length;
+  if (n === 1) {
+    const w = owed[0];
+    if (w.issue_state !== "closed") return count;
+    return ready ? `${count}, issue closed, ready to drop` : `${count}, issue closed as ${closeWords(w.issue_state_reason!)}`;
+  }
+  const parts = [
+    ready ? `${ready === n ? "all" : ready} ready to drop` : "",
+    ...OTHER_CLOSES.map((r) => { const k = closedAs(r); return k ? `${k === n ? "all" : k} closed as ${closeWords(r)}` : ""; }),
+  ].filter(Boolean);
+  return [count, ...parts].join(", ");
 }
+
+/** The state_reasons that close an issue without the fix: the workaround stays until someone decides. */
+const OTHER_CLOSES = ["not_planned", "duplicate"];
+const closeWords = (reason: string) => reason.replace("_", " ");
 
 const attention = (n: number) => pill("stale", `${n} need${n === 1 ? "s" : ""} attention`);
 
@@ -572,7 +586,7 @@ const costPill = (c: CostKind) => (c === "silent-miss" || c === "degraded"
  */
 function workaroundsSection(owed: WorkaroundRow[]): string {
   const issue = (w: WorkaroundRow) => (w.issue
-    ? `${link(w.issue, `issue ${w.issue.split("/").pop()}`)}${w.issue_state ? ` <span class="s">${w.issue_state}</span>` : ""}`
+    ? `${link(w.issue, `issue ${w.issue.split("/").pop()}`)}${w.issue_state ? ` <span class="s">${w.issue_state === "closed" && OTHER_CLOSES.includes(w.issue_state_reason ?? "") ? `closed (${closeWords(w.issue_state_reason!)})` : w.issue_state}</span>` : ""}`
     : `<span class="s">no issue filed</span>`);
   const items = owed.map((w) => `<li id="workaround-${esc(w.id)}"><p><code>${w.tools.map(esc).join("</code>, <code>")}</code>: ${esc(w.problem)}<br>
 <span class="s">The skills, instead:</span> ${esc(w.workaround)}<br><span class="s">Wanted:</span> ${esc(w.wanted)}</p>

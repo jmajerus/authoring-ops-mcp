@@ -162,8 +162,11 @@ export async function probeSkillsUpstream(
   }
 }
 
-/** A GitHub issue's state as last read: open or closed, and when. A read that fails keeps the last state, marked not ok. */
-export interface IssueState { ok: boolean; state?: "open" | "closed"; checked_at: string; error?: string }
+/**
+ * A GitHub issue's state as last read: open or closed, why it was closed (GitHub's state_reason: completed,
+ * not_planned, duplicate, reopened, or null), and when. A read that fails keeps the last state, marked not ok.
+ */
+export interface IssueState { ok: boolean; state?: "open" | "closed"; state_reason?: string | null; checked_at: string; error?: string }
 
 /** owner/name and number from https://github.com/owner/name/issues/N, or undefined. */
 export function githubIssue(url: string): { repo: string; number: number } | undefined {
@@ -178,8 +181,8 @@ export async function probeIssue(url: string, get: GitHubGet, at: string, last?:
     if (!issue) throw new Error("not a GitHub issue's URL");
     const answer = await get(`/repos/${issue.repo}/issues/${issue.number}`);
     if (!isObject(answer) || (answer.state !== "open" && answer.state !== "closed")) throw new Error(`GitHub has no issue ${issue.repo}#${issue.number}`);
-    return { ok: true, state: answer.state, checked_at: at };
+    return { ok: true, state: answer.state, state_reason: typeof answer.state_reason === "string" ? answer.state_reason : null, checked_at: at };
   } catch (error) {
-    return { ok: false, ...(last?.state ? { state: last.state } : {}), checked_at: at, error: (error as Error).message ?? String(error) };
+    return { ok: false, ...(last?.state ? { state: last.state } : {}), ...(last?.state_reason !== undefined ? { state_reason: last.state_reason } : {}), checked_at: at, error: (error as Error).message ?? String(error) };
   }
 }
