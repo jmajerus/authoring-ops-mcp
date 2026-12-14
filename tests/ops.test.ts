@@ -1264,7 +1264,7 @@ describe("skills auto-sync", () => {
     return dir;
   };
   /** The deploy's copy (the seed), at a tag. */
-  const seed = (tag: string, commit: string) => {
+  const seed = (tag: string, commit?: string) => {
     const out = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "ops-seed-")), "skills");
     copySkillTree(tree(), out);
     fs.writeFileSync(path.join(out, "version.json"), JSON.stringify({ repo: "me/skills", ref: tag, commit }));
@@ -1484,7 +1484,13 @@ describe("skills auto-sync", () => {
     await poller.poll(); // dir: v0.5.0 (the seed, kept) and v0.5.1, current → v0.5.1
     const ref = (s: SkillSet | undefined) => s?.version.ref;
     expect(ref(loadActiveSkills(seed("v0.5.0", "c050"), dir))).toBe("v0.5.1");
-    expect(loadActiveSkills(seed("v0.5.1", "c051"), dir)?.dir).toBe(path.join(dir, "v0.5.1")); // a tie: the synced copy
+    // A tie at the same commit: the seed, copied by this code (a copy synced by older code can lack a file it reads).
+    expect(loadActiveSkills(seed("v0.5.1", "c051"), dir)?.dir).not.toBe(path.join(dir, "v0.5.1"));
+    expect(loadActiveSkills(seed("v0.5.1", "c051"), dir)?.version).toMatchObject({ ref: "v0.5.1", commit: "c051" });
+    // A tie where the tag has moved since the deploy: the synced copy.
+    expect(loadActiveSkills(seed("v0.5.1", "c051-old"), dir)?.dir).toBe(path.join(dir, "v0.5.1"));
+    // A tie with no commit to compare: the synced copy.
+    expect(loadActiveSkills(seed("v0.5.1"), dir)?.dir).toBe(path.join(dir, "v0.5.1"));
     expect(ref(loadActiveSkills(seed("v0.6.0", "c060"), dir))).toBe("v0.6.0"); // a deploy carrying a later tag
     expect(ref(loadActiveSkills(seed("v0.5.0", "c050"), undefined))).toBe("v0.5.0");
     expect(ref(loadActiveSkills(seed("v0.5.0", "c050"), path.join(dir, "nothing-here")))).toBe("v0.5.0");
@@ -1494,6 +1500,8 @@ describe("skills auto-sync", () => {
     // Rolled back to v0.5.0 from v0.5.1: a seed at v0.5.1 doesn't undo it at the next start; one at v0.6.0 does.
     new LiveSkills(dir).point("v0.5.0");
     expect(ref(loadActiveSkills(seed("v0.5.1", "c051"), dir, "v0.5.1"))).toBe("v0.5.0");
+    // Under the rollback pin, not even a tie at the same commit gives the seed: the synced copy stands.
+    expect(loadActiveSkills(seed("v0.5.0", "c050"), dir, "v0.5.1")?.dir).toBe(path.join(dir, "v0.5.0"));
     expect(ref(loadActiveSkills(seed("v0.6.0", "c060"), dir, "v0.5.1"))).toBe("v0.6.0");
   });
 
