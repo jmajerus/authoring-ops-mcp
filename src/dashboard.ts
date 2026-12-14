@@ -101,6 +101,17 @@ const workaroundsBy = (s: Snapshot) => {
   return by;
 };
 
+/**
+ * A service's workarounds on the list: the count, and how many have their issue closed (the fix shipped, the skills
+ * not yet dropping it), so one ready to drop doesn't look like one still waiting.
+ */
+function owedLine(owed: WorkaroundRow[]): string {
+  const n = owed.length, closed = owed.filter((w) => w.issue_state === "closed").length;
+  const count = `${n} workaround${n === 1 ? "" : "s"}`;
+  if (!closed) return count;
+  return n === 1 ? `${count}, issue closed, ready to drop` : `${count}, ${closed === n ? "all" : closed} ready to drop`;
+}
+
 const attention = (n: number) => pill("stale", `${n} need${n === 1 ? "s" : ""} attention`);
 
 function servicesTable(s: Snapshot, now: number, admin: boolean, lan: boolean): string {
@@ -123,7 +134,7 @@ function servicesTable(s: Snapshot, now: number, admin: boolean, lan: boolean): 
       v.third_party ? `<span class="s">third party</span>` : "",
       v.fork && forkLine(v.fork) ? `<span class="s">fork: ${esc(forkLine(v.fork))}</span>` : "",
       // Debt the skills carry for it: a note, not a pill, so it doesn't change how the service stands.
-      owed[v.name]?.length ? `<a class="s" href="${esc(servicePath(v.name))}#workarounds">${owed[v.name].length} workaround${owed[v.name].length === 1 ? "" : "s"}</a>` : "",
+      owed[v.name]?.length ? `<a class="s" href="${esc(servicePath(v.name))}#workarounds">${owedLine(owed[v.name])}</a>` : "",
       admin && !v.up ? `<span class="s">${esc(v.health?.error ?? v.tools?.error)}</span>` : "",
     ].filter(Boolean).join(" ");
     // The public page links each service's own public page; the admin page links the code.

@@ -1889,6 +1889,14 @@ describe("the workarounds the skills carry (tool debt)", () => {
     const home = dashboardPage(s, "test", { now: w.now.getTime() });
     expect(home).toContain(`<a class="s" href="/services/a-mcp#workarounds">2 workarounds</a>`);
     expect(home).not.toContain("b-mcp#workarounds");
+    // A closed issue: the fix shipped, the skills haven't dropped it yet. The list says so, not just the service page.
+    const closed = (state: Record<string, "open" | "closed" | undefined>) => ({ ...s, skills: { ...s.skills!, workarounds: s.skills!.workarounds!.map((x) => ({ ...x, issue_state: state[x.id] })) } });
+    expect(dashboardPage(closed({ "retry-by-other-key": "closed" }), "test", { now: w.now.getTime() }))
+      .toContain(`<a class="s" href="/services/a-mcp#workarounds">2 workarounds, 1 ready to drop</a>`);
+    expect(dashboardPage(closed({ "retry-by-other-key": "closed", "two-ids": "closed" }), "test", { now: w.now.getTime() }))
+      .toContain(`<a class="s" href="/services/a-mcp#workarounds">2 workarounds, all ready to drop</a>`);
+    const one = { ...s, skills: { ...s.skills!, workarounds: [{ ...s.skills!.workarounds!.find((x) => x.id === "retry-by-other-key")!, issue_state: "closed" as const }] } };
+    expect(dashboardPage(one, "test", { now: w.now.getTime() })).toContain(`<a class="s" href="/services/a-mcp#workarounds">1 workaround, issue closed, ready to drop</a>`);
   });
 
   it("the findings tool lists them by service when asked", async () => {
