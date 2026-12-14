@@ -1484,7 +1484,11 @@ describe("skills auto-sync", () => {
     await poller.poll(); // dir: v0.5.0 (the seed, kept) and v0.5.1, current → v0.5.1
     const ref = (s: SkillSet | undefined) => s?.version.ref;
     expect(ref(loadActiveSkills(seed("v0.5.0", "c050"), dir))).toBe("v0.5.1");
-    expect(loadActiveSkills(seed("v0.5.1", "c051"), dir)?.dir).toBe(path.join(dir, "v0.5.1")); // a tie: the synced copy
+    // A tie at the same commit: the seed, copied by this code (a copy synced by older code can lack a file it reads).
+    expect(loadActiveSkills(seed("v0.5.1", "c051"), dir)?.dir).not.toBe(path.join(dir, "v0.5.1"));
+    expect(loadActiveSkills(seed("v0.5.1", "c051"), dir)?.version).toMatchObject({ ref: "v0.5.1", commit: "c051" });
+    // A tie where the tag has moved since the deploy: the synced copy.
+    expect(loadActiveSkills(seed("v0.5.1", "c051-old"), dir)?.dir).toBe(path.join(dir, "v0.5.1"));
     expect(ref(loadActiveSkills(seed("v0.6.0", "c060"), dir))).toBe("v0.6.0"); // a deploy carrying a later tag
     expect(ref(loadActiveSkills(seed("v0.5.0", "c050"), undefined))).toBe("v0.5.0");
     expect(ref(loadActiveSkills(seed("v0.5.0", "c050"), path.join(dir, "nothing-here")))).toBe("v0.5.0");
