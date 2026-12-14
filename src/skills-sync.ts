@@ -266,19 +266,19 @@ export class LiveSkills {
 }
 
 /**
- * The skills to serve at start: the deploy's seed or the synced copy, whichever has the later tag. On a tie, the seed
- * if both are the same commit: the same skills, but copied by this code, so with every file it reads (a copy synced
- * by older code can lack one, such as workarounds.json); the synced copy if the tag has moved since the deploy.
- * After a rollback (skip_tag), a seed no later than the tag rolled back from doesn't win: the rollback stands
- * across a restart. Either one alone if only it reads back.
+ * The skills to serve at start: the deploy's seed or the synced copy, whichever has the later tag. After a rollback
+ * (skip_tag), a seed no later than the tag rolled back from doesn't win: the rollback stands across a restart. On a
+ * tie, the seed if both name the same commit: the same skills, but copied by this code, so with every file it reads
+ * (a copy synced by older code can lack one, such as workarounds.json); otherwise the synced copy (a tag moved since
+ * the deploy, or a commit that isn't known). Either one alone if only it reads back.
  */
 export function loadActiveSkills(seedDir: string, liveDir: string | undefined, skipTag?: string): SkillSet | undefined {
   const seed = loadSkills(seedDir);
   const live = liveDir ? new LiveSkills(liveDir).load() : undefined;
   if (!seed || !live) return live ?? seed;
-  const order = compareTags(seed.version.ref, live.version.ref);
-  if (order === 0 && seed.version.commit === live.version.commit) return seed;
-  if (!(order > 0)) return live; // later, a moved tag, or not both vX.Y.Z
   if (skipTag && !(compareTags(seed.version.ref, skipTag) > 0)) return live;
-  return seed;
+  const order = compareTags(seed.version.ref, live.version.ref);
+  const commit = seed.version.commit;
+  if (order === 0 && commit && commit === live.version.commit) return seed;
+  return order > 0 ? seed : live; // live: later, a moved tag, an unknown commit, or not both vX.Y.Z
 }
