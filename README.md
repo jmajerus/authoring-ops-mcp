@@ -229,7 +229,7 @@ them, the overview notes them beside the service, and `status` gives each servic
 `workarounds: true` gives the list). Findings fire only when something changes or wants a decision:
 `workarounds:tool-gone` (a tool an entry names is no longer listed), `workarounds:issue-closed` (its issue, read
 hourly from GitHub, is closed: drop the workaround if the tool now does what's wanted), and `workarounds:no-issue`
-(a `silent-miss` or `degraded` one with no issue filed, owned by the service's repository).
+(a `silent-miss` or `degraded` one with no issue filed, owned by the service's repository, or its fork when it runs from one).
 
 ## What it serves
 

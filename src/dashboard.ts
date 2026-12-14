@@ -400,7 +400,7 @@ export function servicePage(s: Snapshot, name: string, usage: Record<string, Too
   const rows = listed.map((t) => `<tr><td>${marked(t)}</td>${portalCell(t)}<td>${usageCell(usage[t])}</td></tr>`);
   // A tool the skills call that's gone breaks a skill; one they only mention leaves their text out of date.
   const gone = Object.entries(usage).filter(([t]) => v.tools?.ok && !listed.includes(t));
-  rows.push(...gone.map(([t, use]) => `<tr><td><code>${esc(t)}</code></td>${portalCell(t)}<td>${pill(use === "mentioned" ? "stale" : "down", `${use}, not listed`)}</td></tr>`));
+  rows.push(...gone.map(([t, use]) => `<tr><td>${marked(t)}</td>${portalCell(t)}<td>${pill(use === "mentioned" ? "stale" : "down", `${use}, not listed`)}</td></tr>`));
   const findings = s.findings.filter((f) => ownerOf(f, s.services) === name);
   const version = v.health?.version ?? v.tools?.version;
   const about = [
@@ -473,18 +473,20 @@ export function toolsPage(s: Snapshot | undefined, suite: string, portals: Porta
   const count = (by: Record<string, string[]>) => Object.values(by).flat().length;
   const total = (list: string) => groups.filter((g) => g.list === list).reduce((n, g) => n + count(g.by), 0);
 
-  if (!groups.length) {
-    const rows = s.services.flatMap((v) => (v.tools?.names ?? []).map((t) => `<tr><td>${serviceLink(v.name)}</td><td><code>${esc(t)}</code></td><td>${usageCell(usageOf(v.name, t))}</td></tr>`));
-    return `${head}<h1>Tools <span class="s">${s.tools_total}</span></h1>
-<p class="s">The suite config sorts none of them: set <code>portals</code> to say which portal each belongs in.</p>
-<div class="wrap"><table><thead><tr><th>Service</th><th>Tool</th><th title="${SKILLS_TITLE}">Skills</th></tr></thead><tbody>${rows.join("\n")}</tbody></table></div></body></html>`;
-  }
-
-  const state = gone.length ? pill("down", `${gone.length} not listed by their service`) : rest.length ? pill("stale", `${rest.length} not sorted`) : pill("up", "every tool sorted");
+  // The workarounds the skills carry, counted on the page whether or not the config sorts the tools.
   const card = (n: number, label: string) => `<div class="card"><strong>${n}</strong><span class="s">${esc(label)}</span></div>`;
   const debt = s.skills?.workarounds ?? [];
   const harm = debt.filter(hurtsProduct).length;
   const debtCard = debt.length ? card(debt.length, `workarounds in the skills${harm ? `, ${harm} that can harm the piece` : ""}`) : "";
+
+  if (!groups.length) {
+    const rows = s.services.flatMap((v) => (v.tools?.names ?? []).map((t) => `<tr><td>${serviceLink(v.name)}</td><td><code>${esc(t)}</code>${workaroundMark(owed[v.name] ?? [], t, servicePath(v.name))}</td><td>${usageCell(usageOf(v.name, t))}</td></tr>`));
+    return `${head}<h1>Tools <span class="s">${s.tools_total}</span></h1>
+<p class="s">The suite config sorts none of them: set <code>portals</code> to say which portal each belongs in.</p>
+${debtCard ? `<div class="cards">${debtCard}</div>\n` : ""}<div class="wrap"><table><thead><tr><th>Service</th><th>Tool</th><th title="${SKILLS_TITLE}">Skills</th></tr></thead><tbody>${rows.join("\n")}</tbody></table></div></body></html>`;
+  }
+
+  const state = gone.length ? pill("down", `${gone.length} not listed by their service`) : rest.length ? pill("stale", `${rest.length} not sorted`) : pill("up", "every tool sorted");
   const cards = `<div class="cards">${card(s.tools_total, "tools in the suite")}${portals.map((p) => card(total(`${p.name} portal`), `in the ${p.name} portal`)).join("")}${rest.length ? card(rest.length, "not sorted") : ""}${debtCard}</div>`;
 
   // Each portal as Cloudflare has it.

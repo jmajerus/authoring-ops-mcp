@@ -1823,6 +1823,10 @@ describe("the workarounds the skills carry (tool debt)", () => {
     // A service run from a fork, with no repository of its own: the issue goes to the fork.
     const forked = world(withWorkarounds([{ ...miss, id: "forked", service: "b-mcp", tools: ["three"], issue: undefined }]));
     expect((await forked.poller.poll()).findings.find((f) => f.id === "workarounds:no-issue:forked")?.fix).toBe("me/b");
+    // One with a repository and a fork runs the fork: the issue still goes there.
+    const both = parseConfig({ ...JSON.parse(JSON.stringify(config)), services: JSON.parse(JSON.stringify(config.services)).map((v: { name: string }) => v.name === "b-mcp" ? { ...v, repo: "up/b" } : v) });
+    const upstreamToo = world(withWorkarounds([{ ...miss, id: "forked", service: "b-mcp", tools: ["three"], issue: undefined }]), undefined, both);
+    expect((await upstreamToo.poller.poll()).findings.find((f) => f.id === "workarounds:no-issue:forked")?.fix).toBe("me/b");
 
     // Filed, then closed: the skills can drop it. Read hourly, or at once by hand.
     const second = world(withWorkarounds([miss]));
@@ -1862,10 +1866,17 @@ describe("the workarounds the skills carry (tool debt)", () => {
     expect(page).toContain(`in 1 skill file</span> · <span class="s">no issue filed</span>`);
     expect(page).toContain(`<code>one</code> <a class="s" href="#workaround-retry-by-other-key" title="the skills work around it: one finds nothing by some keys.">workaround</a></td>`);
     expect(servicePage(s, "b-mcp")).not.toContain(`id="workarounds"`);
+    // A tool the skills use that its service no longer lists keeps its mark.
+    const dropped = { ...s, services: s.services.map((v) => v.name === "a-mcp" ? { ...v, tools: { ...v.tools!, names: ["two"] } } : v) };
+    expect(servicePage(dropped, "a-mcp", { one: "used" })).toContain(`<code>one</code> <a class="s" href="#workaround-retry-by-other-key"`);
 
     const tools = toolsPage(s, "test", suite.portals, toolUsageMap(poller.skills));
     expect(tools).toContain(`<code>two</code> <a class="s" href="/services/a-mcp#workaround-two-ids"`);
     expect(tools).toContain(`<strong>2</strong><span class="s">workarounds in the skills, 1 that can harm the piece</span>`);
+    // With no portals in the config, the page still counts and marks them.
+    const unsorted = toolsPage(s, "test", [], toolUsageMap(poller.skills));
+    expect(unsorted).toContain(`<code>two</code> <a class="s" href="/services/a-mcp#workaround-two-ids"`);
+    expect(unsorted).toContain(`<strong>2</strong><span class="s">workarounds in the skills, 1 that can harm the piece</span>`);
 
     const home = dashboardPage(s, "test", { now: w.now.getTime() });
     expect(home).toContain(`<a class="s" href="/services/a-mcp#workarounds">2 workarounds</a>`);

@@ -289,10 +289,10 @@ function listingOf(name: string, services: ServiceState[], self: string, skills?
 function workaroundFindings(config: SuiteConfig, services: ServiceState[], skills: SkillSet, issues: Record<string, IssueState>): Candidate[] {
   const repo = skills.version.repo ?? "the skills repository";
   const self = `${config.suite}-ops-mcp`;
-  // Where the tool's code is: its repository, or for a service run from a fork, the fork (an issue goes there).
+  // Where the running tool's code is: the fork, for a service run from one (an issue goes there), else its repository.
   const codeOf = (name: string) => {
     const service = config.services.find((s) => s.name === name);
-    return service ? service.repo ?? service.fork?.repo ?? name : name === self ? config.self?.repo ?? self : name;
+    return service ? service.fork?.repo ?? service.repo ?? name : name === self ? config.self?.repo ?? self : name;
   };
   const found: Candidate[] = [];
   for (const w of skills.workarounds ?? []) {
