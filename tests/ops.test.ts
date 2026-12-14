@@ -1754,3 +1754,146 @@ describe("tools the skills use, and the portals the suite config puts them in", 
   });
 
 });
+
+describe("the workarounds the skills carry (tool debt)", () => {
+  /** A quote miss: harms the piece, issue filed. */
+  const miss = {
+    id: "retry-by-other-key", service: "a-mcp", tools: ["one"], problem: "one finds nothing by some keys.", workaround: "Retry with the other key.",
+    wanted: "one takes any key.", cost: ["extra-call", "silent-miss"], in: ["shared/library.md", "survey/SKILL.md"], issue: "https://github.com/me/a-mcp/issues/7",
+  };
+  /** A confusing id: judgment only, no issue. */
+  const ids2 = { id: "two-ids", service: "a-mcp", tools: ["two"], problem: "Two numbers look alike.", workaround: "Read the top one.", wanted: "Name them apart.", cost: ["judgment"], in: ["shared/library.md"] };
+  const withWorkarounds = (list: unknown[]) => {
+    const dir = skillsDir({ used: { "a-mcp": ["one"] }, mentioned: { "a-mcp": ["two"] } });
+    fs.writeFileSync(path.join(dir, "workarounds.json"), JSON.stringify({ workarounds: list }));
+    return loadSkills(dir)!;
+  };
+  const debt = (s: { findings: { id: string }[] }) => ids(s).filter((id) => id.startsWith("workarounds:"));
+
+  it("checks the file's shape", async () => {
+    const { workaroundsError } = await import("../src/skill-tree.mjs");
+    expect(workaroundsError({ workarounds: [miss, ids2] })).toBeUndefined();
+    expect(workaroundsError({ workarounds: [] })).toBeUndefined();
+    expect(workaroundsError([])).toMatch(/^must be/);
+    expect(workaroundsError({ workarounds: [miss], more: 1 })).toBe('has "more" beside workarounds');
+    expect(workaroundsError({ workarounds: [miss, miss] })).toBe("has the id retry-by-other-key twice");
+    expect(workaroundsError({ workarounds: [{ ...miss, id: "Not Kebab" }] })).toBe("workarounds[0] needs a kebab-case id");
+    expect(workaroundsError({ workarounds: [{ ...miss, tools: [] }] })).toBe("retry-by-other-key's tools must list tool names");
+    expect(workaroundsError({ workarounds: [{ ...miss, wanted: " " }] })).toBe("retry-by-other-key needs wanted");
+    expect(workaroundsError({ workarounds: [{ ...miss, cost: ["slow"] }] })).toMatch(/^retry-by-other-key's cost has "slow": the kinds are silent-miss, degraded/);
+    expect(workaroundsError({ workarounds: [{ ...miss, cost: [] }] })).toMatch(/cost must list/);
+    expect(workaroundsError({ workarounds: [{ ...miss, in: "shared/library.md" }] })).toBe("retry-by-other-key's in must list the files that carry it");
+    expect(workaroundsError({ workarounds: [{ ...miss, issue: "https://example.com/7" }] })).toBe("retry-by-other-key's issue must be a GitHub issue's URL");
+    expect(workaroundsError({ workarounds: [{ ...miss, note: "x" }] })).toMatch(/^retry-by-other-key has "note": its fields are/);
+  });
+
+  it("is copied with the skills when well formed; a malformed one stops the copy, and none is fine", () => {
+    const source = skillsDir();
+    expect(() => copySkillTree(source, fs.mkdtempSync(path.join(os.tmpdir(), "ops-copy-")))).not.toThrow();
+    fs.writeFileSync(path.join(source, "workarounds.json"), JSON.stringify({ workarounds: [miss] }));
+    const out = fs.mkdtempSync(path.join(os.tmpdir(), "ops-copy-"));
+    copySkillTree(source, out);
+    expect(JSON.parse(fs.readFileSync(path.join(out, "workarounds.json"), "utf8")).workarounds[0].id).toBe("retry-by-other-key");
+    fs.writeFileSync(path.join(source, "workarounds.json"), JSON.stringify({ workarounds: [{ ...miss, cost: ["slow"] }] }));
+    expect(() => copySkillTree(source, fs.mkdtempSync(path.join(os.tmpdir(), "ops-copy-")))).toThrow(/^workarounds\.json retry-by-other-key's cost has "slow"/);
+  });
+
+  it("loads worst first, and is listed without findings while the tools are there and the issues open", async () => {
+    const set = withWorkarounds([ids2, miss]);
+    expect(set.workarounds?.map((w) => w.id)).toEqual(["retry-by-other-key", "two-ids"]);
+    const { w, poller } = world(set);
+    w.github["/repos/me/a-mcp/issues/7"] = { state: "open" };
+    const s = await poller.poll();
+    expect(debt(s)).toEqual([]);
+    expect(s.skills?.workarounds?.map((x) => [x.id, x.issue_state])).toEqual([["retry-by-other-key", "open"], ["two-ids", undefined]]);
+    expect(statusOf(s).services.find((v) => v.name === "a-mcp")).toMatchObject({ workarounds: 2 });
+    expect(statusOf(s).services.find((v) => v.name === "b-mcp")).not.toHaveProperty("workarounds");
+  });
+
+  it("says when a tool it names is gone, when its issue is closed, and when one that harms the piece has no issue", async () => {
+    const { w, poller } = world(withWorkarounds([{ ...miss, issue: undefined }, { ...ids2, id: "elsewhere", service: "z-mcp" }]));
+    let s = await poller.poll();
+    expect(s.findings.filter((f) => f.id.startsWith("workarounds:")).map((f) => [f.id, f.fix])).toEqual([
+      ["workarounds:no-issue:retry-by-other-key", "me/a-mcp"],
+      ["workarounds:tool-gone:elsewhere", "me/skills"],
+    ]);
+    expect(s.findings.find((f) => f.id === "workarounds:no-issue:retry-by-other-key")!.summary).toBe(
+      "The skills work around a-mcp's one, in a way that can leave the finished piece wrong, and no issue asks for the fix: one takes any key.");
+
+    // A service run from a fork, with no repository of its own: the issue goes to the fork.
+    const forked = world(withWorkarounds([{ ...miss, id: "forked", service: "b-mcp", tools: ["three"], issue: undefined }]));
+    expect((await forked.poller.poll()).findings.find((f) => f.id === "workarounds:no-issue:forked")?.fix).toBe("me/b");
+    // One with a repository and a fork runs the fork: the issue still goes there.
+    const both = parseConfig({ ...JSON.parse(JSON.stringify(config)), services: JSON.parse(JSON.stringify(config.services)).map((v: { name: string }) => v.name === "b-mcp" ? { ...v, repo: "up/b" } : v) });
+    const upstreamToo = world(withWorkarounds([{ ...miss, id: "forked", service: "b-mcp", tools: ["three"], issue: undefined }]), undefined, both);
+    expect((await upstreamToo.poller.poll()).findings.find((f) => f.id === "workarounds:no-issue:forked")?.fix).toBe("me/b");
+
+    // Filed, then closed: the skills can drop it. Read hourly, or at once by hand.
+    const second = world(withWorkarounds([miss]));
+    second.w.github["/repos/me/a-mcp/issues/7"] = { state: "open" };
+    expect(debt(await second.poller.poll())).toEqual([]);
+    second.w.github["/repos/me/a-mcp/issues/7"] = { state: "closed" };
+    second.w.tick(5);
+    expect(debt(await second.poller.poll())).toEqual([]);
+    s = await second.poller.pollByHand();
+    expect(s.findings.find((f) => f.id === "workarounds:issue-closed:retry-by-other-key")).toMatchObject({
+      severity: "drift", fix: "me/skills", link: miss.issue,
+      summary: "The issue behind the skills' workaround retry-by-other-key is closed: if a-mcp now does what's wanted, drop the workaround from its 2 files and its entry.",
+    });
+    // A read that fails keeps the last state.
+    second.w.github["/repos/me/a-mcp/issues/7"] = new Error("GitHub: HTTP 502");
+    expect(debt(await second.poller.pollByHand())).toContain("workarounds:issue-closed:retry-by-other-key");
+
+    // The service drops the tool.
+    w.tools["http://a/mcp"] = ["two"];
+    w.tick(61);
+    expect(debt(await poller.pollByHand())).toContain("workarounds:tool-gone:retry-by-other-key");
+  });
+
+  it("shows on the service page, the tools page, and the overview, without changing how a service stands", async () => {
+    const portals = { authoring: { skills: true, groups: { core: { "a-mcp": ["one", "two"], "b-mcp": ["three"], "test-ops-mcp": ["status", "findings", "list_skills", "get_skill"] } } } };
+    const suite = parseConfig({ ...JSON.parse(JSON.stringify(config)), portals: Object.fromEntries(Object.entries(portals)) });
+    const { w, poller } = world(withWorkarounds([ids2, miss]), undefined, suite);
+    w.github["/repos/me/a-mcp/issues/7"] = { state: "open" };
+    const s = await poller.poll();
+    const page = servicePage(s, "a-mcp", toolUsageMap(poller.skills)["a-mcp"], Date.now(), false, suite.portals)!;
+    expect(page).toContain(`<h2 id="workarounds">Workarounds <span class="s">2, carried by the skills</span></h2>`);
+    // Worst first, with its costs, its spread, and its issue.
+    expect(page.indexOf(`id="workaround-retry-by-other-key"`)).toBeLessThan(page.indexOf(`id="workaround-two-ids"`));
+    expect(page).toContain(`<span class="pill stale" title="an agent that skips the workaround gets a wrong or empty answer, and nothing says so: the finished piece suffers"><span class="dot"></span>silent-miss</span>`);
+    expect(page).toContain(`<span class="pill" title="every run makes calls a correct tool would make unnecessary">extra-call</span>`);
+    expect(page).toContain(`in 2 skill files</span> · <a href="https://github.com/me/a-mcp/issues/7">issue 7</a> <span class="s">open</span>`);
+    expect(page).toContain(`in 1 skill file</span> · <span class="s">no issue filed</span>`);
+    expect(page).toContain(`<code>one</code> <a class="s" href="#workaround-retry-by-other-key" title="the skills work around it: one finds nothing by some keys.">workaround</a></td>`);
+    expect(servicePage(s, "b-mcp")).not.toContain(`id="workarounds"`);
+    // A tool the skills use that its service no longer lists keeps its mark.
+    const dropped = { ...s, services: s.services.map((v) => v.name === "a-mcp" ? { ...v, tools: { ...v.tools!, names: ["two"] } } : v) };
+    expect(servicePage(dropped, "a-mcp", { one: "used" })).toContain(`<code>one</code> <a class="s" href="#workaround-retry-by-other-key"`);
+
+    const tools = toolsPage(s, "test", suite.portals, toolUsageMap(poller.skills));
+    expect(tools).toContain(`<code>two</code> <a class="s" href="/services/a-mcp#workaround-two-ids"`);
+    expect(tools).toContain(`<strong>2</strong><span class="s">workarounds in the skills, 1 that can harm the piece</span>`);
+    // With no portals in the config, the page still counts and marks them.
+    const unsorted = toolsPage(s, "test", [], toolUsageMap(poller.skills));
+    expect(unsorted).toContain(`<code>two</code> <a class="s" href="/services/a-mcp#workaround-two-ids"`);
+    expect(unsorted).toContain(`<strong>2</strong><span class="s">workarounds in the skills, 1 that can harm the piece</span>`);
+
+    const home = dashboardPage(s, "test", { now: w.now.getTime() });
+    expect(home).toContain(`<a class="s" href="/services/a-mcp#workarounds">2 workarounds</a>`);
+    expect(home).not.toContain("b-mcp#workarounds");
+  });
+
+  it("the findings tool lists them by service when asked", async () => {
+    const { w, poller } = world(withWorkarounds([miss]));
+    w.github["/repos/me/a-mcp/issues/7"] = { state: "open" };
+    await poller.poll();
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: "test", version: "1" });
+    await Promise.all([createServer(poller).connect(a), client.connect(b)]);
+    const call = async (args: Record<string, unknown>) => JSON.parse((await client.callTool({ name: "findings", arguments: args }) as { content: { text: string }[] }).content[0].text);
+    expect(await call({})).not.toHaveProperty("workarounds");
+    const listed = await call({ workarounds: true });
+    await client.close();
+    expect(listed.workarounds).toEqual({ "a-mcp": [expect.objectContaining({ id: "retry-by-other-key", issue_state: "open", cost: ["extra-call", "silent-miss"] })] });
+  });
+});

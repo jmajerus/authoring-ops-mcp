@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { type SuiteConfig, portalOf, skillsPortal } from "./config.js";
-import { toolSections } from "./skill-tree.mjs";
+import { COST_KINDS, toolSections, workaroundsError } from "./skill-tree.mjs";
 
 /**
  * The skills this release carries: a copy of the skills repository at a pinned ref, put in ./skills by
@@ -34,7 +34,32 @@ export interface SkillSet {
   mentioned: string[];
   /** skill-groups.json: the skills in groups, in the order they're shown. Undefined at a ref with none. */
   groups?: SkillGroup[];
+  /** workarounds.json: where the skills route around a tool, worst first (byCost). Undefined at a ref with none. */
+  workarounds?: Workaround[];
 }
+
+/** What a workaround costs: see COST_KINDS. */
+export type CostKind = keyof typeof COST_KINDS;
+export { COST_KINDS };
+
+/**
+ * One place the skills route around a tool, from workarounds.json: the service and tools at fault, what's wrong,
+ * what the skills do instead, what would let them stop, what it costs, the skill files that carry it, and the
+ * issue asking for the fix, if one is filed.
+ */
+export interface Workaround {
+  id: string; service: string; tools: string[]; problem: string; workaround: string; wanted: string;
+  cost: CostKind[]; in: string[]; issue?: string;
+}
+
+const COST_ORDER = Object.keys(COST_KINDS) as CostKind[];
+const worst = (w: Workaround) => Math.min(...w.cost.map((c) => COST_ORDER.indexOf(c)));
+
+/** Worst first: by the worst of its costs (silent-miss first), then by how many skill files carry it. */
+export const byCost = (a: Workaround, b: Workaround) => worst(a) - worst(b) || b.in.length - a.in.length || a.id.localeCompare(b.id);
+
+/** Costs that harm the finished piece, not only the run: these want an issue filed. */
+export const hurtsProduct = (w: Workaround) => w.cost.includes("silent-miss") || w.cost.includes("degraded");
 
 export class SkillError extends Error {}
 
@@ -77,9 +102,10 @@ export function loadSkills(dir: string): SkillSet | undefined {
     toolsMentioned = sections?.mentioned;
   } catch { /* A ref from before the file existed: the drift check says so instead of passing. */ }
   const groups = readGroups(dir);
+  const workarounds = readWorkarounds(dir);
   return {
     dir, version, skills, ...(toolsUsed ? { toolsUsed } : {}), ...(toolsMentioned ? { toolsMentioned } : {}),
-    mentioned: [...mentioned].sort(), ...(groups ? { groups } : {}),
+    mentioned: [...mentioned].sort(), ...(groups ? { groups } : {}), ...(workarounds ? { workarounds } : {}),
   };
 }
 
@@ -111,6 +137,14 @@ export function extraPortals(config: SuiteConfig, set: SkillSet, skill: Skill): 
     }
   }
   return [...names].sort();
+}
+
+/** workarounds.json, worst first; undefined when there's none, or it's malformed (the copy refuses that one). */
+function readWorkarounds(dir: string): Workaround[] | undefined {
+  let raw: unknown;
+  try { raw = JSON.parse(fs.readFileSync(path.join(dir, "workarounds.json"), "utf8")); } catch { return undefined; }
+  if (workaroundsError(raw)) return undefined;
+  return ((raw as { workarounds: Workaround[] }).workarounds).map((w) => ({ ...w })).sort(byCost);
 }
 
 /** skill-groups.json ({ "groups": [{ "name", "about", "skills": [...] }] }), keeping only well-formed groups. */

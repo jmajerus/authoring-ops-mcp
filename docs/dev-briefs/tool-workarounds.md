@@ -89,7 +89,7 @@ A workaround the skills acknowledge is known debt, not drift. Showing every entr
 - **`workarounds:issue-closed:<id>`** (drift; fix: the skills repo). The entry's `issue` is closed on GitHub. The tool may be fixed, so check `wanted` against the tool, then remove the workaround from each `in` file and remove the entry.
   - This uses the poller's existing hourly GitHub reads, one issue read per entry with an `issue`, using the same token and timeout as the other GitHub reads.
   - It only applies to issues on `github.com/<owner>/<repo>/issues/<n>`.
-- **`workarounds:no-issue:<id>`** (drift; fix: the service's repo, from the suite config). The entry has a `silent-miss` or `degraded` cost and no `issue`. Those are the kinds that hurt the finished product, so they should be filed. Other costs without an issue are listed, but raise no finding.
+- **`workarounds:no-issue:<id>`** (drift; fix: the service's repo from the suite config, or its fork when it runs from one). The entry has a `silent-miss` or `degraded` cost and no `issue`. Those are the kinds that hurt the finished product, so they should be filed. Other costs without an issue are listed, but raise no finding.
 
 The safety gate (`gateProblems`) doesn't look at workarounds beyond the shape check in `copySkillTree`. A new workaround never holds a tag back.
 

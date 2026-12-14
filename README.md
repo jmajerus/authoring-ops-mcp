@@ -24,7 +24,7 @@ It reads and reports, and changes no service: the one thing it writes is its own
 | Tool | What it answers |
 |---|---|
 | `status` | Every service: up or down and since when, version, deployed branch and commit, tool count. Each terminology subscriber's lag, the suite's tool total, the skills' ref, and each open finding in a line with who owns the fix (the first ten), so a client without `findings` can act on them |
-| `findings` | What needs attention, worst and oldest first, each with a severity (`fail`: wrong now; `drift`: healing or waiting for a person), who owns the fix, and when it was first seen |
+| `findings` | What needs attention, worst and oldest first, each with a severity (`fail`: wrong now; `drift`: healing or waiting for a person), who owns the fix, and when it was first seen. With `workarounds: true`, also the skills' workarounds for each service's tools |
 | `list_skills` | The skills this release carries: name, when to use each, its files |
 | `get_skill` | One skill's `SKILL.md` or another of its files, as text to follow |
 
@@ -42,6 +42,7 @@ uses that copy instead.
 | A cross-service check with items waiting on the worklist: one line for each service whose data the fix changes, counting its items and linked to the worklist of just those (`?owner=`). From a feed without per-owner counts, one line a check, credited to the first service its fix names | as the check says | holdings-mcp's `/api/checks` |
 | A tool the skills call that its service no longer lists, or one they name that `tools-used.json` misses (in neither `used` nor `mentioned`) | fail / drift | the skills' `tools-used.json`, against each listing |
 | More tools across the suite than `tool_budget`, when the suite config sets one | drift | the listings |
+| A workaround in the skills' `workarounds.json` whose tool is gone, whose issue was closed, or that can harm the finished piece with no issue filed | drift | the skills' `workarounds.json`, the listings, and GitHub |
 | A tool the skills call that no portal's list has; one a portal's list names that its service doesn't list; one a service lists that no portal has | drift | the skills' `tools-used.json` and the listings, against the suite config |
 | A portal Cloudflare doesn't have, one exposing tools its list leaves out or leaving off tools it has, a server it links that the suite doesn't know, or Cloudflare's copy of a service's tools out of date | drift | Cloudflare's API, with a read-only token |
 | A service's numbers that can't be read for five minutes | drift | its `stats` source |
@@ -200,6 +201,36 @@ page and `list_skills` follow it, group by group; a group with none of its skill
 skill in no group (shown last, apart), in two, or a group naming a skill the release lacks is a finding for the
 skills repository.
 
+### Tool debt: the workarounds the skills carry
+
+When a tool is awkward, a sentence in a skill routes around it ("if this returns none, retry with that key"). The
+sentence is cheap to write once, but every run that follows it pays: an extra call, more to read, a step an agent
+can miss. When one misses it, the finished piece is worse, often with nothing to say so. A fix in the tool pays once,
+for every skill and every client. So the skills list their workarounds in `workarounds.json`, beside
+`tools-used.json`, and this server shows them as debt owed by the services:
+
+```json
+{ "workarounds": [{
+  "id": "search-quotes-by-quote-key", "service": "quote-mcp", "tools": ["search_quotes"],
+  "problem": "...", "workaround": "...", "wanted": "...",
+  "cost": ["extra-call", "silent-miss"], "in": ["shared/library.md", "book-brief/SKILL.md"],
+  "issue": "https://github.com/jmajerus/quote-mcp/issues/46"
+}] }
+```
+
+`cost` is one or more of `silent-miss` (skipping the workaround gives a wrong or empty answer, unflagged),
+`degraded` (the result is worse even with it), `judgment`, `manual`, `extra-call`, and `context`; entries are shown
+worst first, then by how many skill files (`in`) carry them. A malformed file stops the copy, as a malformed
+`tools-used.json` does; a missing one is fine.
+
+Debt is shown, not alarmed on: each service's page has a Workarounds section (problem, what the skills do instead,
+what's wanted, the costs, the issue and whether it's open), its tools are marked in the tool tables, `/tools` counts
+them, the overview notes them beside the service, and `status` gives each service's count (`findings` with
+`workarounds: true` gives the list). Findings fire only when something changes or wants a decision:
+`workarounds:tool-gone` (a tool an entry names is no longer listed), `workarounds:issue-closed` (its issue, read
+hourly from GitHub, is closed: drop the workaround if the tool now does what's wanted), and `workarounds:no-issue`
+(a `silent-miss` or `degraded` one with no issue filed, owned by the service's repository, or its fork when it runs from one).
+
 ## What it serves
 
 | Path | Who | What |
@@ -207,7 +238,7 @@ skills repository.
 | `/` | anyone | the public overview: services and findings by owner, and a card for each other tab with its count and how it stands. No addresses, no error text, no links to anything writable. Every public page has the same row of tabs (Overview, Tools, Skills, Subscribers, and Admin on the LAN) |
 | `/skills` | anyone | the skills this release carries: what each does, the services it works through, and whether the tools it calls are still listed |
 | `/subscribers` | anyone | each terminology subscriber: current, behind, or blocked, and when it last asked. Not what a blocked one said; that's on `/admin`. No page for a suite without a registry |
-| `/services/<name>` | anyone | one service's page: up or down, its version, its tools, with the portal the suite config puts each in and whether the skills call it (✓) or only mention it, its findings (summaries only), and, where another service keeps them, its numbers (for zotero-mcp, the library's items, collections, notes, and attachments from holdings-mcp's mirror; counts only, no library ID). The public page links here for a service with no public page of its own, such as zotero-mcp |
+| `/services/<name>` | anyone | one service's page: up or down, its version, its tools, with the portal the suite config puts each in and whether the skills call it (✓) or only mention it, the workarounds the skills carry for them, its findings (summaries only), and, where another service keeps them, its numbers (for zotero-mcp, the library's items, collections, notes, and attachments from holdings-mcp's mirror; counts only, no library ID). The public page links here for a service with no public page of its own, such as zotero-mcp |
 | `/tools` | anyone | every tool the suite lists, as the suite config sorts it: counts by group and service, then a table for each group, with whether the skills call each tool (✓) or only mention it, and any a list names that its service no longer lists. Tool names only |
 | `/favicon.svg` | anyone | the pages' icon: a heartbeat on deep teal, in the siblings' style |
 | `/admin` | LAN | everything on one page (services, tool counts, subscribers, skills), with what each failing source said, the services' admin pages, the holdings worklist, and **Poll now** (checks everything at once, then says which findings it opened and closed) |
