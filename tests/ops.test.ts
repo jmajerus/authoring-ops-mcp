@@ -1848,9 +1848,23 @@ describe("the workarounds the skills carry (tool debt)", () => {
       severity: "drift", fix: "me/skills", link: miss.issue,
       summary: "The issue behind the skills' workaround retry-by-other-key is closed: if a-mcp now does what's wanted, drop the workaround from its 2 files and its entry.",
     });
-    // A read that fails keeps the last state.
+    expect(s.skills?.workarounds?.[0]).toMatchObject({ issue_state: "closed", issue_state_reason: null });
+    // Why it was closed says what to do: completed reads as above; not planned and duplicate each say their own.
+    const closedAs = async (state_reason: string) => {
+      second.w.github["/repos/me/a-mcp/issues/7"] = { state: "closed", state_reason };
+      const t = await second.poller.pollByHand();
+      return { row: t.skills?.workarounds?.[0], summary: t.findings.find((f) => f.id === "workarounds:issue-closed:retry-by-other-key")?.summary };
+    };
+    expect((await closedAs("completed")).summary).toMatch(/is closed: if a-mcp now does what's wanted, drop the workaround/);
+    const notPlanned = await closedAs("not_planned");
+    expect(notPlanned.row).toMatchObject({ issue_state: "closed", issue_state_reason: "not_planned" });
+    expect(notPlanned.summary).toBe("The issue behind the skills' workaround retry-by-other-key was closed as not planned: decide whether to drop the entry as an accepted limitation or file a new issue.");
+    expect((await closedAs("duplicate")).summary).toBe("The issue behind the skills' workaround retry-by-other-key was closed as a duplicate: point its issue URL at the open superseding issue.");
+    // A read that fails keeps the last state, and why.
     second.w.github["/repos/me/a-mcp/issues/7"] = new Error("GitHub: HTTP 502");
-    expect(debt(await second.poller.pollByHand())).toContain("workarounds:issue-closed:retry-by-other-key");
+    s = await second.poller.pollByHand();
+    expect(debt(s)).toContain("workarounds:issue-closed:retry-by-other-key");
+    expect(s.skills?.workarounds?.[0]).toMatchObject({ issue_state: "closed", issue_state_reason: "duplicate" });
 
     // The service drops the tool.
     w.tools["http://a/mcp"] = ["two"];
@@ -1895,8 +1909,17 @@ describe("the workarounds the skills carry (tool debt)", () => {
       .toContain(`<a class="s" href="/services/a-mcp#workarounds">2 workarounds, 1 ready to drop</a>`);
     expect(dashboardPage(closed({ "retry-by-other-key": "closed", "two-ids": "closed" }), "test", { now: w.now.getTime() }))
       .toContain(`<a class="s" href="/services/a-mcp#workarounds">2 workarounds, all ready to drop</a>`);
-    const one = { ...s, skills: { ...s.skills!, workarounds: [{ ...s.skills!.workarounds!.find((x) => x.id === "retry-by-other-key")!, issue_state: "closed" as const }] } };
-    expect(dashboardPage(one, "test", { now: w.now.getTime() })).toContain(`<a class="s" href="/services/a-mcp#workarounds">1 workaround, issue closed, ready to drop</a>`);
+    const one = (issue_state_reason?: string | null) => ({ ...s, skills: { ...s.skills!, workarounds: [{ ...s.skills!.workarounds!.find((x) => x.id === "retry-by-other-key")!, issue_state: "closed" as const, ...(issue_state_reason !== undefined ? { issue_state_reason } : {}) }] } });
+    const listLine = (snap: typeof s) => dashboardPage(snap, "test", { now: w.now.getTime() });
+    expect(listLine(one())).toContain(`<a class="s" href="/services/a-mcp#workarounds">1 workaround, issue closed, ready to drop</a>`);
+    expect(listLine(one("completed"))).toContain(`<a class="s" href="/services/a-mcp#workarounds">1 workaround, issue closed, ready to drop</a>`);
+    // Closed without the fix: a decision or a new link, not a removal. The list and the service page say which.
+    expect(listLine(one("not_planned"))).toContain(`<a class="s" href="/services/a-mcp#workarounds">1 workaround, issue closed as not planned</a>`);
+    expect(servicePage(one("not_planned"), "a-mcp")).toContain(`<a href="https://github.com/me/a-mcp/issues/7">issue 7</a> <span class="s">closed (not planned)</span>`);
+    expect(servicePage(one("duplicate"), "a-mcp")).toContain(`<span class="s">closed (duplicate)</span>`);
+    expect(servicePage(one("completed"), "a-mcp")).toContain(`<a href="https://github.com/me/a-mcp/issues/7">issue 7</a> <span class="s">closed</span>`);
+    const mixed = { ...s, skills: { ...s.skills!, workarounds: s.skills!.workarounds!.map((x) => ({ ...x, issue_state: "closed" as const, issue_state_reason: x.id === "two-ids" ? "duplicate" : "completed" })) } };
+    expect(listLine(mixed)).toContain(`<a class="s" href="/services/a-mcp#workarounds">2 workarounds, 1 ready to drop, 1 closed as duplicate</a>`);
   });
 
   it("the findings tool lists them by service when asked", async () => {

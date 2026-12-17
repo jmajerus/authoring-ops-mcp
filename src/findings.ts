@@ -308,10 +308,14 @@ function workaroundFindings(config: SuiteConfig, services: ServiceState[], skill
       });
     }
     if (w.issue && issues[w.issue]?.state === "closed") {
-      found.push({
-        id: `workarounds:issue-closed:${w.id}`, severity: "drift", fix: repo, link: w.issue,
-        summary: `The issue behind the skills' workaround ${w.id} is closed: if ${w.service} now does what's wanted, drop the workaround from ${w.in.length === 1 ? w.in[0] : `its ${w.in.length} files`} and its entry.`,
-      });
+      // Why it was closed says what the skills do next: verify and drop, accept the limit, or follow the duplicate.
+      const reason = issues[w.issue].state_reason;
+      const summary = reason === "not_planned"
+        ? `The issue behind the skills' workaround ${w.id} was closed as not planned: decide whether to drop the entry as an accepted limitation or file a new issue.`
+        : reason === "duplicate"
+          ? `The issue behind the skills' workaround ${w.id} was closed as a duplicate: point its issue URL at the open superseding issue.`
+          : `The issue behind the skills' workaround ${w.id} is closed: if ${w.service} now does what's wanted, drop the workaround from ${w.in.length === 1 ? w.in[0] : `its ${w.in.length} files`} and its entry.`;
+      found.push({ id: `workarounds:issue-closed:${w.id}`, severity: "drift", fix: repo, link: w.issue, summary });
     }
     if (!w.issue && hurtsProduct(w)) {
       found.push({
