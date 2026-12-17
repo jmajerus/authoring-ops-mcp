@@ -12,6 +12,7 @@
           "holdings-mcp": ["find_work", "get_work", "status"],
           "corpus-mcp": ["search_corpus", "read_book", "get_book_outline", "cite_passage", "pin_citekey", "list_shelves", "list_books", "status", "find_open_books"],
           "papers-mcp": ["search_papers", "read_paper", "get_paper_outline", "cite_passage"],
+          "readings-mcp": ["search_readings", "get_reading_outline", "read_reading", "cite_passage"],
           "quote-mcp": ["search_quotes", "get_quote", "get_concept", "list_concepts", "add_quote", "cite_quote", "propose_quote_fix"],
           "terminology-mcp": ["search_terms", "get_term", "get_graph", "list_sets"],
           "zotero-mcp": ["zotero_search_items", "zotero_get_item_metadata", "zotero_add_item", "zotero_update_item", "zotero_write_capabilities"],
@@ -20,6 +21,7 @@
         "reading": {
           "corpus-mcp": ["render_page"],
           "papers-mcp": ["render_page"],
+          "readings-mcp": ["render_page"],
           "quote-mcp": ["list_sets"],
           "terminology-mcp": ["expand_set", "subsumes", "get_set", "search_wordnet"],
           "zotero-mcp": ["zotero_get_notes", "zotero_get_annotations", "zotero_synthesize_annotations", "zotero_get_item_fulltext", "zotero_get_pdf_outline", "zotero_read_pdf_pages", "zotero_search_by_citation_key", "zotero_export_bibliography"],
@@ -39,12 +41,14 @@
         "curation": {
           "corpus-mcp": ["tagging_worklist", "propose_tags", "vocabulary_report", "add_provisional_term", "pin_page_labels"],
           "papers-mcp": ["pin_page_labels"],
+          "readings-mcp": ["pin_page_labels", "pin_citekey"],
           "quote-mcp": ["worklist", "update_quote", "delete_quote"],
           "terminology-mcp": ["propose_term", "get_changes", "export_skos"]
         },
         "intake": {
           "corpus-mcp": ["request_open_book"],
-          "papers-mcp": ["intake_worklist", "upload_worklist", "calibre_worklist", "identify_paper", "file_paper", "file_uploads", "file_calibre_papers", "refresh"]
+          "papers-mcp": ["intake_worklist", "upload_worklist", "calibre_worklist", "identify_paper", "file_paper", "file_uploads", "file_calibre_papers", "refresh"],
+          "readings-mcp": ["capture_url", "intake_worklist", "file_reading", "refresh"]
         },
         "library-admin": {
           "zotero-mcp": ["zotero_manage_note", "zotero_manage_collection", "zotero_set_item_collections", "zotero_set_item_parent", "zotero_attach_file", "zotero_get_attachment_path", "zotero_create_annotation", "zotero_update_annotation", "zotero_delete_annotation", "zotero_delete_item", "zotero_batch_update", "zotero_list_libraries", "zotero_switch_library", "zotero_authorize_local_writes"]
@@ -55,6 +59,7 @@
         "ops": {
           "authoring-ops-mcp": ["findings"],
           "papers-mcp": ["status"],
+          "readings-mcp": ["status"],
           "iasp-mcp": ["status"],
           "terminology-mcp": ["list_subscribers"],
           "provenance-mcp": ["probe_mcp_client"]
@@ -64,7 +69,7 @@
   },
 
   "guidance": [
-    "To find a work (a book, an article, anything the owner has), start with holdings' find_work: it says what form the work is held in and which tools to call next. corpus searches and reads the e-books' text; papers searches, reads, and cites the papers' PDFs and brings new papers in; quote holds saved quotes and cites them; terminology holds the concepts; zotero files and edits bibliographic records; iasp validates and renders a marked-up draft.",
+    "To find a work (a book, an article, anything the owner has), start with holdings' find_work: it says what form the work is held in and which tools to call next. corpus searches and reads the e-books' text; papers searches, reads, and cites the papers' PDFs and brings new papers in; readings does the same for saved web pages, articles, and scans; quote holds saved quotes and cites them; terminology holds the concepts; zotero files and edits bibliographic records; iasp validates and renders a marked-up draft.",
     "Before writing prose for the owner (an article, a lesson, an essay), survey the library on its subject first (source-survey skill), then use the web for what it lacks. How much of the library to cite or quote is the writer's call; say what the survey found and what was used.",
     "Each server's own instructions say how to use its tools. This server says whether they're working, and holds the skills."
   ],
@@ -76,6 +81,7 @@
     { "name": "iasp-mcp", "health": "http://iasp-mcp.localdomain:8000/health", "mcp": "http://iasp-mcp.localdomain:8000/mcp", "repo": "jmajerus/iasp-mcp", "public": "https://iasp.majerus.us/", "admin": "http://iasp-mcp.localdomain:8000/admin" },
     { "name": "provenance-mcp", "health": "http://provenance-mcp.localdomain:8000/api/health", "mcp": "http://provenance-mcp.localdomain:8000/mcp", "repo": "jmajerus/provenance-mcp", "public": "https://provenance.majerus.us/", "admin": "http://provenance-mcp.localdomain:8000/admin" },
     { "name": "papers-mcp", "health": "http://papers-mcp.localdomain:8000/health", "mcp": "http://papers-mcp.localdomain:8000/mcp", "repo": "jmajerus/papers-mcp", "public": "https://papers.majerus.us/", "admin": "http://papers-mcp.localdomain:8000/admin" },
+    { "name": "readings-mcp", "health": "http://readings-mcp.localdomain:8000/health", "mcp": "http://readings-mcp.localdomain:8000/mcp", "repo": "jmajerus/readings-mcp", "admin": "http://readings-mcp.localdomain:8000/admin" },
     { "name": "zotero-mcp", "mcp": "http://zotero-mcp.localdomain:8000/mcp", "third_party": true, "upstream": "https://github.com/54yyyu/zotero-mcp",
       "stats": { "url": "http://holdings-mcp.localdomain:8000/api/zotero/stats", "owner": "jmajerus/holdings-mcp" },
       "fork": { "repo": "jmajerus/zotero-mcp", "branch": "lan", "deploy_command": "node lan/deploy.mjs",
