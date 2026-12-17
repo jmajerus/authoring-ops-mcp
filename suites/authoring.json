@@ -12,7 +12,7 @@
           "holdings-mcp": ["find_work", "get_work", "status"],
           "corpus-mcp": ["search_corpus", "read_book", "get_book_outline", "cite_passage", "pin_citekey", "list_shelves", "list_books", "status", "find_open_books"],
           "papers-mcp": ["search_papers", "read_paper", "get_paper_outline", "cite_passage"],
-          "readings-mcp": ["search_readings", "get_reading_outline", "read_reading", "cite_passage"],
+          "readings-mcp": ["search_readings", "get_reading_outline", "read_reading", "cite_passage", "pin_citekey"],
           "quote-mcp": ["search_quotes", "get_quote", "get_concept", "list_concepts", "add_quote", "cite_quote", "propose_quote_fix"],
           "terminology-mcp": ["search_terms", "get_term", "get_graph", "list_sets"],
           "zotero-mcp": ["zotero_search_items", "zotero_get_item_metadata", "zotero_add_item", "zotero_update_item", "zotero_write_capabilities"],
@@ -41,7 +41,7 @@
         "curation": {
           "corpus-mcp": ["tagging_worklist", "propose_tags", "vocabulary_report", "add_provisional_term", "pin_page_labels"],
           "papers-mcp": ["pin_page_labels"],
-          "readings-mcp": ["pin_page_labels", "pin_citekey"],
+          "readings-mcp": ["pin_page_labels"],
           "quote-mcp": ["worklist", "update_quote", "delete_quote"],
           "terminology-mcp": ["propose_term", "get_changes", "export_skos"]
         },
