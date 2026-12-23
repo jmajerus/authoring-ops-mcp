@@ -251,9 +251,8 @@ whether it's an accepted limit or file a new issue; closed as a duplicate, point
 | `POST /api/poll` | LAN | poll now (after a deploy, say), listing every service's tools afresh, answering with the poll. For curl and scripts; refused when a browser says another site sent it |
 | `/mcp` | LAN, or Cloudflare Access | the four tools |
 
-Neither page changes anything; the admin page links to pages that do. Through the tunnel, `/` answers without a
-token, as holdings-mcp's library page does (a token, if sent, must still verify), `/mcp` needs a verified Access
-token, and everything else is a 404. Like the other servers, this one has two hostnames:
+Neither page changes anything; the admin page links to pages that do. Through the tunnel, everything on port
+8000 needs a verified Access token: with one, the pages marked "anyone" and `/mcp` answer, and everything else is a 404. Like the other servers, this one has two hostnames:
 `authoring-ops.majerus.us`, which no Access application covers, for the public page; and
 `authoring-ops-mcp.majerus.us`, which the suite's MCP application covers whole (with managed OAuth for the
 portal). Keep that application on the whole host: scoped to `/mcp`, it stops answering the OAuth discovery

@@ -13,8 +13,8 @@ import { toolUsageMap } from "./skills.js";
 
 /**
  * Streamable HTTP at /mcp (stateless: a fresh server per request, JSON responses), on holdings-mcp's pattern.
- * /mcp is open on the LAN and, through Cloudflare, to a verified Access token. The public page at / is for
- * anyone the tunnel lets through, with or without a token: it shows nothing a stranger shouldn't see. So is
+ * /mcp is open on the LAN and, through Cloudflare, to a verified Access token, as everything on this port is. The
+ * public page at / is also on servePublic's port, for anyone: it shows nothing a stranger shouldn't see. So is
  * /services/<name>, one service's page (for a third party, the only page it has), and the other tabs: /tools,
  * every tool by the group the suite config puts it in; /skills; and /subscribers.
  * Everything else is LAN only (a 404 through the tunnel): the admin page at /admin and its POST /admin/poll (and,
@@ -131,7 +131,7 @@ export function serveHttp(poller: Poller, options: ServeOptions): Promise<http.S
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
     try {
-      const { via } = await authorizeRequest(req, url.pathname, access, options.accessKeys);
+      const { via } = await authorizeRequest(req, access, options.accessKeys);
       if (sendPublic(poller, req, res, url, via === "lan")) return;
       if (url.pathname !== "/mcp") {
         if (via !== "lan") return void res.writeHead(404, json).end(JSON.stringify({ error: "Not found." }));

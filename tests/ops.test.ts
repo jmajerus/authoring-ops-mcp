@@ -998,8 +998,11 @@ describe("the server", () => {
 
     const server = await serveHttp(poller, { host: "127.0.0.1", port: 0, stateDir: "/nonexistent", access: NO_TEAM });
     const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const publicServer = (await servePublic(poller, { host: "127.0.0.1", port: 0 }))!;
+    const visitors = `http://127.0.0.1:${(publicServer.address() as AddressInfo).port}`;
     try {
-      const tunnel = await fetch(`${base}/`, { headers: { "cf-ray": "x" } });
+      for (const p of ["/", "/tools", "/services/a-mcp", "/favicon.svg"]) expect((await fetch(`${base}${p}`, { headers: { "cf-ray": "x" } })).status, p).toBe(401);
+      const tunnel = await fetch(`${visitors}/`, { headers: { "cf-ray": "x" } });
       expect(tunnel.status).toBe(200);
       const open = await tunnel.text();
       // Counts by the service that owns the fix, and nothing to click through to.
@@ -1008,16 +1011,16 @@ describe("the server", () => {
       for (const hidden of ["ECONNREFUSED", "10.0.0.9", "localdomain", "http://h/worklist", "/admin", "/api/status", "Poll now", "github.com", `href="http://h/worklist"`]) expect(open).not.toContain(hidden);
       // So are the other tabs: the subscribers page says who is blocked, not what it said.
       for (const tab of ["/tools", "/skills", "/subscribers"]) {
-        const res = await fetch(`${base}${tab}`, { headers: { "cf-ray": "x" } });
+        const res = await fetch(`${visitors}${tab}`, { headers: { "cf-ray": "x" } });
         expect(res.status).toBe(200);
         const body = await res.text();
         for (const hidden of ["10.0.0.9", "/admin", "ECONNREFUSED"]) expect(body).not.toContain(hidden);
         expect(body).toContain(`<a href="${tab}" aria-current="page">`);
       }
-      expect(await (await fetch(`${base}/subscribers`, { headers: { "cf-ray": "x" } })).text()).toContain(`<td>A</td><td><span class="pill down"><span class="dot"></span>blocked</span>`);
+      expect(await (await fetch(`${visitors}/subscribers`, { headers: { "cf-ray": "x" } })).text()).toContain(`<td>A</td><td><span class="pill down"><span class="dot"></span>blocked</span>`);
       expect(open).toContain(`<a class="card" href="/subscribers"><strong>1</strong><span class="s">terminology subscribers</span><br><span class="pill down"><span class="dot"></span>1 blocked</span></a>`);
       // The service's own page names them, but keeps the detail and links for the LAN.
-      const page = await (await fetch(`${base}/services/a-mcp`, { headers: { "cf-ray": "x" } })).text();
+      const page = await (await fetch(`${visitors}/services/a-mcp`, { headers: { "cf-ray": "x" } })).text();
       expect(page).toContain("A is blocked on the terminology.");
       expect(page).toContain("joins: 2 found.");
       for (const hidden of ["10.0.0.9", "http://h/worklist", "localdomain"]) expect(page).not.toContain(hidden);
@@ -1032,7 +1035,7 @@ describe("the server", () => {
       expect(open).not.toContain("portal.example/mcp");
       expect(lanHome).toContain(`<code>https://portal.example/mcp</code>`);
       expect((await fetch(`${base}/`, { headers: { "cf-ray": "x", "cf-access-jwt-assertion": "forged" } })).status).toBe(503);
-      expect((await fetch(`${base}/`, { method: "POST", headers: { "cf-ray": "x" } })).status).toBe(405);
+      expect((await fetch(`${base}/`, { method: "POST", headers: { "cf-ray": "x" } })).status).toBe(401);
 
       expect(await (await fetch(`${base}/`)).text()).toContain(`<a href="/admin">Admin</a>`);
       const admin = await (await fetch(`${base}/admin`)).text();
@@ -1061,6 +1064,7 @@ describe("the server", () => {
       expect(after).toMatch(/Last polled by hand <span title="[^"]+">[^<]+<\/span> ago \(took [^)]+\): no finding opened or closed\./);
       expect((await fetch(`${base}/admin/poll`, { method: "POST", headers: { "cf-ray": "x" } })).status).toBe(401);
     } finally {
+      publicServer.close();
       server.close();
     }
   });
@@ -1072,13 +1076,15 @@ describe("the server", () => {
     const server = await serveHttp(poller, { host: "127.0.0.1", port: 0, stateDir: "/nonexistent", access: NO_TEAM });
     const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
     const tunnel = { headers: { "cf-ray": "x" } };
+    const open = (await servePublic(poller, { host: "127.0.0.1", port: 0 }))!;
+    const visitors = `http://127.0.0.1:${(open.address() as AddressInfo).port}`;
     try {
-      const home = await (await fetch(`${base}/`, tunnel)).text();
+      const home = await (await fetch(`${visitors}/`, tunnel)).text();
       expect(home).toContain(`<a href="/services/b-mcp">b-mcp</a>`);
       expect(home).toContain("<td>0.15.1</td>");
       expect(home).toContain("fork: 3 ahead, 40 behind v2.0.0");
 
-      const res = await fetch(`${base}/services/b-mcp`, tunnel);
+      const res = await fetch(`${visitors}/services/b-mcp`, tunnel);
       expect(res.status).toBe(200);
       const page = await res.text();
       for (const shown of ["A third-party server", "version 0.15.1", `<a href="https://github.com/up/b">its project</a>`,
@@ -1088,22 +1094,24 @@ describe("the server", () => {
         "b-mcp no longer lists gone, which the skills call."]) expect(page).toContain(shown);
 
       expect(page).toContain(`<link rel="icon" href="/favicon.svg" type="image/svg+xml">`);
-      const icon = await fetch(`${base}/favicon.svg`, tunnel);
+      const icon = await fetch(`${visitors}/favicon.svg`, tunnel);
       expect([icon.status, icon.headers.get("content-type")]).toEqual([200, "image/svg+xml; charset=utf-8"]);
       expect(await icon.text()).toMatch(/^<svg [\s\S]*<\/svg>$/);
-      expect((await fetch(`${base}/favicon.svg`, { method: "POST", ...tunnel })).status).toBe(405);
+      expect((await fetch(`${visitors}/favicon.svg`, { method: "POST", ...tunnel })).status).toBe(405);
 
       // The tools page is public too; this suite sorts no tools, so it lists them all and says how to sort them.
-      const tools = await fetch(`${base}/tools`, tunnel);
+      const tools = await fetch(`${visitors}/tools`, tunnel);
       expect(tools.status).toBe(200);
       expect(await tools.text()).toContain("The suite config sorts none of them");
-      expect((await fetch(`${base}/tools`, { method: "POST", ...tunnel })).status).toBe(405);
+      expect((await fetch(`${visitors}/tools`, { method: "POST", ...tunnel })).status).toBe(405);
 
-      expect((await fetch(`${base}/services/nobody`, tunnel)).status).toBe(404);
-      expect((await fetch(`${base}/services/b-mcp`, { method: "POST", ...tunnel })).status).toBe(405);
-      expect((await fetch(`${base}/services/b-mcp/x`, tunnel)).status).toBe(401);
+      expect((await fetch(`${visitors}/services/nobody`, tunnel)).status).toBe(404);
+      expect((await fetch(`${visitors}/services/b-mcp`, { method: "POST", ...tunnel })).status).toBe(405);
+      expect((await fetch(`${visitors}/services/b-mcp/x`, tunnel)).status).toBe(404);
+      expect((await fetch(`${base}/services/b-mcp`, tunnel)).status).toBe(401);
       expect((await fetch(`${base}/services/b-mcp`, { headers: { "cf-ray": "x", "cf-access-jwt-assertion": "forged" } })).status).toBe(503);
     } finally {
+      open.close();
       server.close();
     }
   });

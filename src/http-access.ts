@@ -23,11 +23,11 @@ function privatePeer(address = '') {
 }
 const remoteKeys = new Map<string, JWTVerifyGetKey>();
 
-/** What anyone may see through the tunnel: the public page, a service's page under /services/, and their icon. */
+/** What anyone may see, on the visitors' port: the public page, a service's page under /services/, and their icon. */
 export const isPublicPath = (pathname: string) => pathname === '/' || pathname === '/favicon.svg' || pathname === '/tools' || pathname === '/skills' || pathname === '/subscribers' || /^\/services\/[^/]+$/.test(pathname);
 
-/** Private HTTP listener only. Public snapshot listeners must not use this guard. */
-export async function authorizeRequest(req: IncomingMessage, pathname: string, config: RequestAccessConfig, keys?: JWTVerifyGetKey) {
+/** Private HTTP listener only: the LAN, or a verified Access token. Visitors have a port of their own (servePublic). */
+export async function authorizeRequest(req: IncomingMessage, config: RequestAccessConfig, keys?: JWTVerifyGetKey) {
   let host: string;
   try {
     const raw = req.headers.host;
@@ -40,9 +40,6 @@ export async function authorizeRequest(req: IncomingMessage, pathname: string, c
   const proxied = ['cf-ray', 'cf-connecting-ip', 'cdn-loop', 'cf-visitor', 'cf-access-jwt-assertion'].some(h => h in req.headers);
   const localHost = host === 'localhost' || privatePeer(host) || config.lanHosts.some(h => h.toLowerCase() === host);
   if (!proxied && localHost && privatePeer(req.socket.remoteAddress)) return { via: 'lan' as const };
-  // Only the public pages are open through the tunnel without a token, as holdings-mcp's library page is. A supplied
-  // token must still verify, so a bad one is refused rather than ignored.
-  if (token === undefined && proxied && isPublicPath(pathname)) return { via: 'public' as const };
   if (typeof token !== 'string' || !token) throw new AccessError(401, 'Cloudflare Access authentication is required.');
   // The audience (which Access application issued the token) is not checked: every application in the team
   // admits only the owner, and a pinned audience tag broke sign-in whenever an application was recreated.
