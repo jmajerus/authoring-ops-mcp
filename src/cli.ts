@@ -4,7 +4,8 @@ import { type SuiteConfig, loadConfig, mergeToolGroups } from "./config.js";
 import { statusOf } from "./mcp.js";
 import { Poller } from "./poller.js";
 import { readHealth } from "./probes.js";
-import { serveHttp, serveStdio } from "./server.js";
+import { publicPort } from "./public-port.js";
+import { serveHttp, servePublic, serveStdio } from "./server.js";
 import { type PortalPlan, applyPortals, planPortals, syncServers } from "./portal-apply.js";
 import { type CloudflareGet, cloudflareGet, cloudflarePost, cloudflarePut } from "./portals.js";
 import { loadSkills } from "./skills.js";
@@ -165,7 +166,11 @@ const commands: Record<string, () => unknown> = {
     const live = config.skills?.auto_sync ? new LiveSkills(liveDir()) : undefined;
     const served = live ? loadActiveSkills(seedDir(), live.dir, store.skills().skip_tag) : skills();
     const poller = new Poller(config, store, { skills: served, deployed: deployed(), cloudflare: cloudflare(), ...(live ? { liveSkills: live } : {}) });
-    await serveHttp(poller, { host: process.env.OPS_HOST ?? "0.0.0.0", port: Number(process.env.OPS_PORT ?? 8000), stateDir: path.dirname(stateFile()) });
+    const host = process.env.OPS_HOST ?? "0.0.0.0";
+    const port = Number(process.env.OPS_PORT ?? 8000);
+    const visitors = publicPort(process.env.OPS_PUBLIC_PORT, port);
+    await serveHttp(poller, { host, port, stateDir: path.dirname(stateFile()) });
+    if (visitors !== null) await servePublic(poller, { host, port: visitors });
     poller.start(Number(process.env.OPS_POLL_SECONDS ?? 60));
   },
   status: async () => {

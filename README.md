@@ -259,6 +259,12 @@ token, and everything else is a 404. Like the other servers, this one has two ho
 portal). Keep that application on the whole host: scoped to `/mcp`, it stops answering the OAuth discovery
 addresses at the host's root (`/.well-known/oauth-protected-resource` and the rest), and MCP clients can't sign in.
 
+The public hostname belongs on a port of its own, 8001 (`OPS_PUBLIC_PORT`; `off` closes it), as in the sibling
+services: route `authoring-ops.majerus.us` to `http://authoring-ops-mcp.localdomain:8001`, and
+`authoring-ops-mcp.majerus.us` to port 8000. Port 8001 serves the pages marked "anyone" above and answers 404 to
+everything else, whatever headers a request carries. Let the public tunnel's connector reach port 8001 and block it
+from port 8000, which trusts direct LAN requests.
+
 The public page links each service's name to its own public page (`public` in the suite config), or, for one
 with none, to its page here under `/services/`; `/admin` links it to the repository, and each deployed commit to
 that commit. A service without `/health` (a third party) gets its version from what it reports when a client

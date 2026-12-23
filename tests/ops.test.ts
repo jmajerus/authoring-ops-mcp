@@ -19,7 +19,8 @@ import { type ReadInstalled, parseInstalled } from "../src/installed.js";
 import { readHealth } from "../src/probes.js";
 import { applyPortals, planPortals, syncServers } from "../src/portal-apply.js";
 import { type CloudflareGet, CloudflareError, matchServers } from "../src/portals.js";
-import { healthStatus, serveHttp } from "../src/server.js";
+import { publicPort } from "../src/public-port.js";
+import { healthStatus, serveHttp, servePublic } from "../src/server.js";
 import { copySkillTree, toolSections, toolsUsedError } from "../src/skill-tree.mjs";
 import { LiveSkills, SyncError, fetchAndMaterializeTag, gateBasis, gateProblems, loadActiveSkills } from "../src/skills-sync.js";
 import { type SkillSet, describedServers, toolUsageMap, loadSkills, readSkillFile, skillSummary } from "../src/skills.js";
@@ -902,6 +903,46 @@ describe("vendoring the skills", () => {
     fs.rmSync(path.join(r.checkout, "survey/secret.md"));
     fs.symlinkSync("../shared", path.join(r.checkout, "survey/shared"));
     expect(() => vendorSkills({ worktree: true, from: r.checkout, out: r.out, suite: r.suite })).toThrow(/links to a folder/);
+  });
+});
+
+describe("the public port", () => {
+  it("defaults to 8001, can be turned off, and never shares the main port", () => {
+    for (const value of [undefined, "", " "]) expect(publicPort(value, 8000)).toBe(8001);
+    expect(publicPort(undefined, 8001)).toBeNull();
+    for (const value of ["off", "OFF"]) expect(publicPort(value, 8000)).toBeNull();
+    expect(publicPort("9001", 8000)).toBe(9001);
+    for (const value of ["8000", "0", "65536", "80.5", "on"]) expect(() => publicPort(value, 8000)).toThrow(/OPS_PUBLIC_PORT/);
+  });
+
+  it("serves the public pages as a visitor sees them and nothing else, whoever asks", async () => {
+    const { w, poller } = world(loadSkills(skillsDir()));
+    w.health = { ok: true, version: "1", admin: "http://a.localdomain/admin", deployed: { branch: "main", commit: "abcdef0", at: "2026-11-15T12:00:00Z" } };
+    await poller.poll();
+    const polled = poller.snapshot!.polled_at;
+    const server = (await servePublic(poller, { host: "127.0.0.1", port: 0 }))!;
+    const port = (server.address() as AddressInfo).port;
+    const base = `http://127.0.0.1:${port}`;
+    try {
+      // A direct request from a private address, which the main port would treat as the LAN; and one with a token.
+      for (const headers of [{}, { "cf-ray": "x" }, { "cf-ray": "x", "cf-access-jwt-assertion": "anything" }] as Record<string, string>[]) {
+        for (const route of ["/", "/tools", "/skills", "/services/a-mcp"]) {
+          const page = await fetch(`${base}${route}`, { headers });
+          expect(page.status, route).toBe(200);
+          const html = await page.text();
+          for (const hidden of ["localdomain", 'href="/admin"', "Poll now"]) expect(html).not.toContain(hidden);
+          expect((await fetch(`${base}${route}`, { method: "POST", headers })).status, route).toBe(405);
+        }
+        expect((await fetch(`${base}/favicon.svg`, { headers })).status).toBe(200);
+        for (const route of ["/admin", "/health", "/api/status", "/mcp", "/services/nope"]) expect((await fetch(`${base}${route}`, { headers })).status, route).toBe(404);
+        for (const route of ["/mcp", "/api/poll", "/admin/poll", "/admin/skills/rollback", "/admin/skills/resume"]) expect((await fetch(`${base}${route}`, { method: "POST", headers })).status, route).toBe(404);
+      }
+      expect(poller.snapshot!.polled_at).toBe(polled);
+      // A taken port is reported, and leaves the main server running.
+      expect(await servePublic(poller, { host: "127.0.0.1", port })).toBeNull();
+    } finally {
+      server.close();
+    }
   });
 });
 

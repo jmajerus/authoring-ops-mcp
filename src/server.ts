@@ -60,6 +60,70 @@ export function fromThisSite(req: http.IncomingMessage, required: boolean): bool
   return !required;
 }
 
+/**
+ * The pages anyone may see (isPublicPath): the tabs, a service's page, and their icon. False when `url` is none of
+ * them, so nothing was sent. `lan` adds the addresses and details meant for the LAN.
+ */
+function sendPublic(poller: Poller, req: http.IncomingMessage, res: http.ServerResponse, url: URL, lan: boolean): boolean {
+  const done = (_: unknown) => true;
+  if (url.pathname === "/favicon.svg") {
+    if (req.method !== "GET" && req.method !== "HEAD") return done(res.writeHead(405, { allow: "GET, HEAD" }).end());
+    return done(res.writeHead(200, { "content-type": "image/svg+xml; charset=utf-8", "cache-control": "public, max-age=86400", "x-content-type-options": "nosniff" })
+      .end(req.method === "HEAD" ? undefined : FAVICON));
+  }
+  // The public tabs. Each page is undefined when the suite has nothing for it (no subscriber registry).
+  const tabPages: Record<string, () => string | undefined> = {
+    "/": () => dashboardPage(poller.snapshot, poller.config.suite, { lan }),
+    "/tools": () => toolsPage(poller.snapshot, poller.config.suite, poller.config.portals, toolUsageMap(poller.skills), { lan }),
+    "/skills": () => skillsPage(poller.snapshot, poller.config.suite, { lan }),
+    "/subscribers": () => subscribersPage(poller.snapshot, poller.config.suite, { lan }),
+  };
+  const tabPage = Object.hasOwn(tabPages, url.pathname) ? tabPages[url.pathname] : undefined;
+  if (tabPage) {
+    if (req.method !== "GET" && req.method !== "HEAD") return done(res.writeHead(405, { allow: "GET, HEAD" }).end());
+    const page = tabPage();
+    if (!page) return done(res.writeHead(404, { "content-type": "text/plain; charset=utf-8" }).end("This suite has no such page."));
+    return done(res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }).end(req.method === "HEAD" ? undefined : page));
+  }
+  if (isPublicPath(url.pathname)) {
+    if (req.method !== "GET" && req.method !== "HEAD") return done(res.writeHead(405, { allow: "GET, HEAD" }).end());
+    let name: string;
+    try { name = decodeURIComponent(url.pathname.slice("/services/".length)); } catch { return done(res.writeHead(404).end()); }
+    const page = poller.snapshot && servicePage(poller.snapshot, name, toolUsageMap(poller.skills)[name], Date.now(), lan, poller.config.portals);
+    if (!page) return done(res.writeHead(404, { "content-type": "text/plain; charset=utf-8" }).end("No such service in this suite, or no poll yet."));
+    return done(res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }).end(req.method === "HEAD" ? undefined : page));
+  }
+  return false;
+}
+
+/**
+ * A listener for visitors only, on a port of its own, so a firewall can let the public tunnel reach it and nothing
+ * else here. It never reads an Access token and has no LAN exception: whoever asks, and whatever headers they send,
+ * they get the public pages, and a 404 for the rest.
+ */
+export function servePublic(poller: Poller, options: { host: string; port: number }): Promise<http.Server | null> {
+  const server = http.createServer((req, res) => {
+    try {
+      const url = new URL(req.url ?? "/", "http://localhost");
+      if (!sendPublic(poller, req, res, url, false)) res.writeHead(404, { "content-type": "text/plain; charset=utf-8" }).end("Not found.");
+    } catch (error) {
+      console.error(error);
+      if (!res.headersSent) res.writeHead(500).end();
+    }
+  });
+  return new Promise((resolve) => {
+    // The main server keeps running without it: a busy public port shouldn't stop the owner from working.
+    server.on("error", (error) => {
+      console.error(`${poller.config.suite}-ops-mcp's public port is unavailable: ${error.message}`);
+      resolve(null);
+    });
+    server.listen(options.port, options.host, () => {
+      console.error(`${poller.config.suite}-ops-mcp public pages on ${options.host}:${options.port}`);
+      resolve(server);
+    });
+  });
+}
+
 export function serveHttp(poller: Poller, options: ServeOptions): Promise<http.Server> {
   const name = `${poller.config.suite}-ops-mcp`;
   const access = options.access ?? requestAccessConfig(process.env, [name, `${name}.localdomain`]);
@@ -68,34 +132,7 @@ export function serveHttp(poller: Poller, options: ServeOptions): Promise<http.S
     const url = new URL(req.url ?? "/", "http://localhost");
     try {
       const { via } = await authorizeRequest(req, url.pathname, access, options.accessKeys);
-      if (url.pathname === "/favicon.svg") {
-        if (req.method !== "GET" && req.method !== "HEAD") return void res.writeHead(405, { allow: "GET, HEAD" }).end();
-        return void res.writeHead(200, { "content-type": "image/svg+xml; charset=utf-8", "cache-control": "public, max-age=86400", "x-content-type-options": "nosniff" })
-          .end(req.method === "HEAD" ? undefined : FAVICON);
-      }
-      // The public tabs. Each page is undefined when the suite has nothing for it (no subscriber registry).
-      const lan = via === "lan";
-      const tabPages: Record<string, () => string | undefined> = {
-        "/": () => dashboardPage(poller.snapshot, poller.config.suite, { lan }),
-        "/tools": () => toolsPage(poller.snapshot, poller.config.suite, poller.config.portals, toolUsageMap(poller.skills), { lan }),
-        "/skills": () => skillsPage(poller.snapshot, poller.config.suite, { lan }),
-        "/subscribers": () => subscribersPage(poller.snapshot, poller.config.suite, { lan }),
-      };
-      const tabPage = Object.hasOwn(tabPages, url.pathname) ? tabPages[url.pathname] : undefined;
-      if (tabPage) {
-        if (req.method !== "GET" && req.method !== "HEAD") return void res.writeHead(405, { allow: "GET, HEAD" }).end();
-        const page = tabPage();
-        if (!page) return void res.writeHead(404, { "content-type": "text/plain; charset=utf-8" }).end("This suite has no such page.");
-        return void res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }).end(req.method === "HEAD" ? undefined : page);
-      }
-      if (isPublicPath(url.pathname)) {
-        if (req.method !== "GET" && req.method !== "HEAD") return void res.writeHead(405, { allow: "GET, HEAD" }).end();
-        let name: string;
-        try { name = decodeURIComponent(url.pathname.slice("/services/".length)); } catch { return void res.writeHead(404).end(); }
-        const page = poller.snapshot && servicePage(poller.snapshot, name, toolUsageMap(poller.skills)[name], Date.now(), lan, poller.config.portals);
-        if (!page) return void res.writeHead(404, { "content-type": "text/plain; charset=utf-8" }).end("No such service in this suite, or no poll yet.");
-        return void res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }).end(req.method === "HEAD" ? undefined : page);
-      }
+      if (sendPublic(poller, req, res, url, via === "lan")) return;
       if (url.pathname !== "/mcp") {
         if (via !== "lan") return void res.writeHead(404, json).end(JSON.stringify({ error: "Not found." }));
         if (url.pathname === "/admin/poll") {
