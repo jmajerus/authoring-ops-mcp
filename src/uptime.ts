@@ -1,10 +1,10 @@
 import type { SuiteConfig } from "./config.js";
 
 /**
- * Gatus's checks for the suite, written from the suite config by `npm run uptime`: one endpoint per service with
+ * Gatus's checks for the suite, written from the suite config by `npm run uptime`: one endpoint per service or
+ * publishing instance with
  * a /health (status 200 and "ok": true), and, for one without, a GET of its MCP address that only shows it
- * answers (an MCP endpoint refuses a bare GET, so any status under 500 will do; this opens no session). Each
- * publishing instance is checked by its /health too. This
+ * answers (an MCP endpoint refuses a bare GET, so any status under 500 will do; this opens no session). This
  * server is checked too when `self.health` says where.
  *
  * Gatus reads every YAML file in its config folder, so this one sits beside the host's own (alert providers,
