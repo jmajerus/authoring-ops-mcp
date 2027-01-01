@@ -107,7 +107,7 @@ A tool you keep adding `authoring-ext` for while writing belongs in `reading`. T
   server's own text says where `findings` is from the config.
 
 A portal's `hostname` is how its settings are found in Cloudflare. With `CLOUDFLARE_ACCOUNT_ID` and a read-only
-`CLOUDFLARE_PORTALS_TOKEN` (Account: Zero Trust Read), the server reads each portal hourly, or at once on a
+`CLOUDFLARE_PORTALS_TOKEN` (Account: MCP Portals Read), the server reads each portal hourly, or at once on a
 poll by hand, and compares what it exposes with its list. These are findings too:
 - no portal with that hostname;
 - tools a portal exposes that its list leaves out, or leaves off that its list has: one finding per portal and
@@ -136,7 +136,7 @@ read. `npm run deploy` runs it after a deploy when the portal lists, or which Cl
 changed since the commit the server ran (`--skip-portals` to not). Adding a tool to a portal is then: put it in
 the list, commit, `npm run deploy`.
 
-`apply` needs `CLOUDFLARE_PORTALS_WRITE_TOKEN` (Account: Zero Trust Edit), which stays out of the deploy; `plan` uses it
+`apply` needs `CLOUDFLARE_PORTALS_WRITE_TOKEN` (Account: MCP Portals Edit), which stays out of the deploy; `plan` uses it
 if set, else the read-only token. Each suite server a portal should have gets an allowlist (`default_disabled`,
 with every tool named: on if the list has it, off if not), so a tool a server adds later stays hidden until a list
 takes it, and the check names it unsorted. A suite server with none of its tools in a portal's list is unlinked.
