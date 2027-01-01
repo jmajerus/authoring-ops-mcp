@@ -94,7 +94,7 @@ portals share no tools: a client adds a portal to get its tools, and never gets 
 - `authoring-ext` (authoring-ext.majerus.us), added beside `authoring` when needed, never alone: its tools start from a lookup the authoring
   portal has. `browsing` only reads, but a writer seldom needs it; `curation` changes shared data for reasons
   other than the piece; `intake` brings papers and free books in; `library-admin` rearranges or deletes Zotero records;
-  `publishing` sends work out; `ops` runs the suite.
+  `publishing` reads and saves the pieces in the publishing app, and sends work out; `ops` runs the suite.
 
 A tool you keep adding `authoring-ext` for while writing belongs in `reading`. These are findings:
 - a tool the skills call that no portal's list has (in either portal, it's reachable);

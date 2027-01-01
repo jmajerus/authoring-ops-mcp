@@ -54,7 +54,7 @@
           "zotero-mcp": ["zotero_manage_note", "zotero_manage_collection", "zotero_set_item_collections", "zotero_set_item_parent", "zotero_attach_file", "zotero_get_attachment_path", "zotero_create_annotation", "zotero_update_annotation", "zotero_delete_annotation", "zotero_delete_item", "zotero_batch_update", "zotero_list_libraries", "zotero_switch_library", "zotero_authorize_local_writes"]
         },
         "publishing": {
-          "iasp-mcp": ["publish_to_ghost", "rerender_ghost_post", "get_ghost_post", "ai_disclosure", "wrap_by_directory"]
+          "iasp-mcp": ["list_pieces", "get_piece", "save_piece", "send_piece_for_review", "publish_to_ghost", "rerender_ghost_post", "get_ghost_post", "ai_disclosure", "wrap_by_directory"]
         },
         "ops": {
           "authoring-ops-mcp": ["findings"],
@@ -92,7 +92,7 @@
     "repo": "jmajerus/iasp-publisher",
     "instances": [
       { "name": "iasp-essay", "health": "http://iasp-essay.localdomain:8000/health", "admin": "http://iasp-essay.localdomain:8000/", "public": "https://essay.majerus.us/" },
-      { "name": "iasp-blog", "health": "http://iasp-blog.localdomain:8000/health", "admin": "http://iasp-blog.localdomain:8000/" }
+      { "name": "iasp-blog", "health": "http://iasp-blog.localdomain:8000/health", "admin": "http://iasp-blog.localdomain:8000/", "public": "https://blog.majerus.us/" }
     ]
   },
   "subscribers": {
