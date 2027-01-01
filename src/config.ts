@@ -45,6 +45,26 @@ export interface PortalConfig {
   groups: Record<string, Record<string, string[]>>;
 }
 
+/**
+ * Copies of one app, each in a container of its own with its own data: the sites of a publishing app. They are no
+ * services of the suite: no agent connects to them, so there is no tool listing to ask for.
+ */
+export interface PublishingConfig {
+  app: string;
+  /** The repository that owns a fix, as owner/name. */
+  repo?: string;
+  instances: InstanceConfig[];
+}
+export interface InstanceConfig {
+  name: string;
+  /** GET for the health contract, with `published`: how many pieces readers can see. */
+  health: string;
+  /** The app itself, for its author. LAN only. */
+  admin?: string;
+  /** Where readers find what it publishes. */
+  public?: string;
+}
+
 export interface SkillsConfig {
   repo: string;
   /** A pinned ref: deploys carry it, and a newer tag is a finding. Never with auto_sync. */
@@ -63,6 +83,7 @@ export interface SuiteConfig {
    *  Unset: nothing is checked. */
   portals?: PortalConfig[];
   services: ServiceConfig[];
+  publishing?: PublishingConfig;
   /** A terminology registry (GET → { head|version, subscribers: [...] }). */
   subscribers?: { url: string; owner: string; lag_minutes: number; stale_minutes: number };
   /** Cross-service checks kept by another service (GET → { checks: [...] }, as holdings-mcp's /api/checks). */
@@ -153,6 +174,7 @@ export function parseConfig(raw: unknown): SuiteConfig {
   });
   const twice = services.find((s, i) => services.findIndex((o) => o.name === s.name) !== i);
   if (twice) throw new Error(`services lists ${twice.name} twice.`);
+  const publishing = raw.publishing === undefined ? undefined : parsePublishing(raw.publishing, [...services.map((s) => s.name), `${suite}-ops-mcp`]);
   const minutes = (value: unknown, fallback: number, where: string) => {
     if (value === undefined) return fallback;
     if (typeof value !== "number" || !(value > 0)) throw new Error(`${where} must be a number of minutes above 0.`);
@@ -169,6 +191,7 @@ export function parseConfig(raw: unknown): SuiteConfig {
     portal: httpUrl(raw.portal, "portal"),
     ...(typeof budget === "number" ? { tool_budget: budget } : {}),
     ...(portals ? { portals } : {}),
+    ...(publishing ? { publishing } : {}),
     ...(isObject(raw.subscribers) ? { subscribers: {
       url: httpUrl(raw.subscribers.url, "subscribers.url", true), owner: text(raw.subscribers.owner, "subscribers.owner"),
       lag_minutes: minutes(raw.subscribers.lag_minutes, 30, "subscribers.lag_minutes"),
@@ -188,6 +211,24 @@ export function parseConfig(raw: unknown): SuiteConfig {
     } } : {}),
     guidance: Array.isArray(raw.guidance) ? raw.guidance.map((line, i) => text(line, `guidance[${i}]`)) : [],
     ...(raw.uptime !== undefined ? { uptime: parseUptime(raw.uptime, suite) } : {}),
+  };
+}
+
+/** `taken` has the services' names: what is kept between polls, and each check in Gatus, goes by name. */
+function parsePublishing(raw: unknown, taken: string[]): PublishingConfig {
+  if (!isObject(raw) || !Array.isArray(raw.instances) || !raw.instances.length) throw new Error("publishing must be { app, repo, instances: [{ name, health, admin, public }] }, with at least one instance.");
+  const names = new Set(taken);
+  return {
+    app: text(raw.app, "publishing.app"), ...(raw.repo !== undefined ? { repo: text(raw.repo, "publishing.repo") } : {}),
+    instances: raw.instances.map((i, at): InstanceConfig => {
+      const where = `publishing.instances[${at}]`;
+      if (!isObject(i)) throw new Error(`${where} must be { name, health, admin, public }.`);
+      const name = text(i.name, `${where}.name`);
+      if (names.has(name)) throw new Error(`${name} is listed twice: an instance needs a name that no service or other instance has.`);
+      names.add(name);
+      const admin = httpUrl(i.admin, `${name}.admin`), site = httpUrl(i.public, `${name}.public`);
+      return { name, health: httpUrl(i.health, `${name}.health`, true), ...(admin ? { admin } : {}), ...(site ? { public: site } : {}) };
+    }),
   };
 }
 

@@ -41,6 +41,8 @@ export interface Finding {
   link?: string;
   /** How many items it stands for, when more than one (a check's items waiting for one owner). */
   items?: number;
+  /** The publishing instance it is about, when it is about one: several share the repository that `fix` names. */
+  instance?: string;
   first_seen: string;
 }
 
@@ -62,46 +64,48 @@ export function toolsTotal(services: ServiceState[], skills?: SkillSet, selfList
 export function findFindings(
   config: SuiteConfig, services: ServiceState[], subscribers: SubscribersState | undefined, checks: ChecksState | undefined,
   store: Store, at: string, skills?: SkillSet, portals?: PortalsState, upstream?: SkillsUpstream, issues: Record<string, IssueState> = {},
+  instances: ServiceState[] = [],
 ): Finding[] {
   const found: Candidate[] = [];
   const owner = (name: string) => config.services.find((s: ServiceConfig) => s.name === name)?.repo ?? name;
 
-  for (const s of services) {
+  for (const s of [...services, ...instances]) {
+    const push = (c: Candidate) => found.push(instances.includes(s) ? { ...c, instance: s.name } : c);
     const fix = s.repo ?? s.name;
     if (!s.up) {
       const summary = s.health ? `${s.name} isn't answering /health.` : `${s.name} isn't listing its tools.`;
-      found.push({ id: `down:${s.name}`, severity: "fail", fix, summary, detail: (s.health ? s.health.error : s.tools?.error) ?? "no answer", first_seen: s.since });
+      push({ id: `down:${s.name}`, severity: "fail", fix, summary, detail: (s.health ? s.health.error : s.tools?.error) ?? "no answer", first_seen: s.since });
       continue;
     }
     if (s.health && s.tools && !s.tools.ok) {
-      found.push({ id: `mcp:${s.name}`, severity: "fail", fix, summary: `${s.name} answers /health but not an MCP tool listing.`, detail: s.tools.error ?? "no answer" });
+      push({ id: `mcp:${s.name}`, severity: "fail", fix, summary: `${s.name} answers /health but not an MCP tool listing.`, detail: s.tools.error ?? "no answer" });
     }
     const d = s.health?.deployed;
-    if (d?.branch && d.branch !== "main") found.push({ id: `branch:${s.name}`, severity: "drift", fix, summary: `${s.name} is deployed from ${d.branch}, not main.`, first_seen: d.at });
-    if (d?.dirty) found.push({ id: `dirty:${s.name}`, severity: "drift", fix, summary: `${s.name} was deployed from a checkout with uncommitted changes, so its commit doesn't say what it runs.`, first_seen: d.at });
+    if (d?.branch && d.branch !== "main") push({ id: `branch:${s.name}`, severity: "drift", fix, summary: `${s.name} is deployed from ${d.branch}, not main.`, first_seen: d.at });
+    if (d?.dirty) push({ id: `dirty:${s.name}`, severity: "drift", fix, summary: `${s.name} was deployed from a checkout with uncommitted changes, so its commit doesn't say what it runs.`, first_seen: d.at });
     if (s.stats && !s.stats.ok) {
-      found.push({ id: `source:stats:${s.name}`, severity: "drift", fix: s.stats.owner ?? fix, summary: `${s.name}'s numbers can't be read.`, detail: s.stats.error, after_minutes: 5 });
+      push({ id: `source:stats:${s.name}`, severity: "drift", fix: s.stats.owner ?? fix, summary: `${s.name}'s numbers can't be read.`, detail: s.stats.error, after_minutes: 5 });
     }
     const f = s.fork;
     const command = config.services.find((c) => c.name === s.name)?.fork?.deploy_command;
     const forkFix = f ? (command ? `${f.repo}: ${command}` : f.repo) : fix;
     if (f?.installed_error) {
-      found.push({
+      push({
         id: `source:installed:${s.name}`, severity: "drift", fix: config.self?.repo ?? "authoring-ops-mcp", after_minutes: 30,
         summary: `Which commit ${s.name} runs can't be read from its server.`, detail: f.installed_error,
       });
     }
     if (f?.undeployed?.ahead) {
-      found.push({
+      push({
         id: `fork-undeployed:${s.name}`, severity: "drift", fix: forkFix, after_minutes: 60,
         summary: `${f.repo}'s ${f.branch} has ${f.undeployed.ahead} commit${f.undeployed.ahead === 1 ? "" : "s"} that ${s.name} doesn't run yet.`,
       });
     }
     if (f?.undeployed?.behind) {
-      found.push({ id: `fork-off-branch:${s.name}`, severity: "drift", fix: forkFix, summary: `${s.name} runs a commit that isn't on ${f.repo}'s ${f.branch}.` });
+      push({ id: `fork-off-branch:${s.name}`, severity: "drift", fix: forkFix, summary: `${s.name} runs a commit that isn't on ${f.repo}'s ${f.branch}.` });
     }
     for (const c of s.health?.dependencies ?? []) {
-      if (!c.ok) found.push({ id: `dependency:${s.name}:${c.name}`, severity: "fail", fix, summary: `${s.name} reports that it can't reach ${c.name}.` });
+      if (!c.ok) push({ id: `dependency:${s.name}:${c.name}`, severity: "fail", fix, summary: `${s.name} reports that it can't reach ${c.name}.` });
     }
   }
 
@@ -167,7 +171,7 @@ export function findFindings(
     const first_seen = c.first_seen && Date.parse(c.first_seen) < Date.parse(seen) ? c.first_seen : seen;
     return { finding: { ...rest, first_seen } as Finding, due: now - Date.parse(seen) >= (after_minutes ?? 0) * 60_000 };
   });
-  store.keep(services.map((s) => s.name), found.map((c) => c.id));
+  store.keep([...services, ...instances].map((s) => s.name), found.map((c) => c.id));
   return findings.filter((f) => f.due).map((f) => f.finding)
     .sort((a, b) => (a.severity === b.severity ? a.first_seen.localeCompare(b.first_seen) : a.severity === "fail" ? -1 : 1));
 }

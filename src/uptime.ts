@@ -1,7 +1,8 @@
 import type { SuiteConfig } from "./config.js";
 
 /**
- * Gatus's checks for the suite, written from the suite config by `npm run uptime`: one endpoint per service with
+ * Gatus's checks for the suite, written from the suite config by `npm run uptime`: one endpoint per service or
+ * publishing instance with
  * a /health (status 200 and "ok": true), and, for one without, a GET of its MCP address that only shows it
  * answers (an MCP endpoint refuses a bare GET, so any status under 500 will do; this opens no session). This
  * server is checked too when `self.health` says where.
@@ -19,6 +20,7 @@ export function gatusConfig(config: SuiteConfig, source = "the suite config"): s
     if (s.health) checks.push({ name: s.name, url: s.health, conditions: ["[STATUS] == 200", "[BODY].ok == true"] });
     else if (s.mcp) checks.push({ name: s.name, url: s.mcp, conditions: ["[CONNECTED] == true", "[STATUS] < 500"] });
   }
+  for (const i of config.publishing?.instances ?? []) checks.push({ name: i.name, url: i.health, conditions: ["[STATUS] == 200", "[BODY].ok == true"] });
   if (config.self?.health) checks.push({ name: `${config.suite}-ops-mcp`, url: config.self.health, conditions: ["[STATUS] == 200", "[BODY].ok == true"] });
 
   const lines = [

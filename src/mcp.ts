@@ -3,6 +3,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { type SuiteConfig, portalOf, skillsPortal } from "./config.js";
 import type { Poller, Snapshot } from "./poller.js";
+import type { Deployed } from "./probes.js";
 import { type SkillSet, SkillError, extraPortals, readSkillFile, versionLabel } from "./skills.js";
 
 export { VERSION } from "./version.js";
@@ -36,7 +37,7 @@ export const instructions = (poller: Poller) => instructionsFor(poller.config, !
 /** What a client reads about each of this server's tools. */
 export function ownDescriptions(config: SuiteConfig, skills: boolean): Record<string, string> {
   return {
-    status: `Every service in the suite in one answer: up or down and since when, version, deployed branch and commit, how many tools it lists, and, for a service run from a fork, how far the fork is ahead of and behind upstream (checked hourly); each terminology subscriber's lag; the suite's tool total, and how many of those each portal's list holds; and each open finding in a line, with its severity and who owns the fix; ${named(config, "findings")} gives the detail. From the last poll, at most a minute or so old.`,
+    status: `Every service in the suite in one answer: up or down and since when, version, deployed branch and commit, how many tools it lists, and, for a service run from a fork, how far the fork is ahead of and behind upstream (checked hourly); each terminology subscriber's lag; each publishing instance (one site's essays or posts), up or down, and how many pieces it has published; the suite's tool total, and how many of those each portal's list holds; and each open finding in a line, with its severity and who owns the fix; ${named(config, "findings")} gives the detail. From the last poll, at most a minute or so old.`,
     findings: "What needs attention across the suite, worst and oldest first: services that are down, deployed from a branch, or deployed with uncommitted changes; subscribers behind or blocked on the terminology; tools the skills call that a service no longer lists, or that no portal's list has; tools in no portal's list yet; text in the skills' portal that names a tool only another portal has; and, with a Cloudflare token, a portal exposing what its list doesn't say; and one line for each cross-service check that isn't passing (the detail is at its link). Each has a severity (fail: wrong now; drift: healing or waiting for a person), who owns the fix, and when it was first seen. With workarounds: true, also the places the skills work around a tool, by service, worst first: what's wrong, what the skills do instead, what's wanted, what it costs, and the issue asking for the fix.",
     ...(skills ? {
       list_skills: `The skills written for the ${config.suite} suite, in groups (writing, research aids, and so on) when the skills have them: each one's name, its group, what it's for and when to use it, its files, and any other portal it needs (extra_portals: some of its tools are there, not here). For a session with no skills installed; an installed copy is the one to use. Fetch one with ${named(config, "get_skill")}.`,
@@ -66,6 +67,14 @@ function upstreamOf(u: NonNullable<Snapshot["skills"]>["upstream"]) {
 
 const owed = (s: Snapshot, service: string) => (s.skills?.workarounds ?? []).filter((w) => w.service === service).length;
 
+/** What a /health says was deployed, in short. */
+function deployedOf(health: { deployed?: Deployed } | undefined) {
+  const d = health?.deployed;
+  return d ? { deployed: {
+    ...(d.branch ? { branch: d.branch } : {}), ...(d.commit ? { commit: d.commit.slice(0, 7) } : {}), ...(d.at ? { at: d.at } : {}), ...(d.dirty ? { dirty: true } : {}),
+  } } : {};
+}
+
 export function statusOf(s: Snapshot) {
   return {
     suite: s.suite,
@@ -82,12 +91,7 @@ export function statusOf(s: Snapshot) {
         ...(v.fork.release ? { release: v.fork.release } : {}), ...(v.fork.head ? { head: v.fork.head } : {}),
         ...(!v.fork.ok ? { error: v.fork.error } : {}),
       } } : {}),
-      ...(v.health?.deployed ? { deployed: {
-        ...(v.health.deployed.branch ? { branch: v.health.deployed.branch } : {}),
-        ...(v.health.deployed.commit ? { commit: v.health.deployed.commit.slice(0, 7) } : {}),
-        ...(v.health.deployed.at ? { at: v.health.deployed.at } : {}),
-        ...(v.health.deployed.dirty ? { dirty: true } : {}),
-      } } : {}),
+      ...deployedOf(v.health),
       ...(v.tools ? { tools: v.tools.names.length } : {}),
       // The skills' known workarounds for its tools: an oddity an agent meets may be a known one (findings has them).
       ...(owed(s, v.name) ? { workarounds: owed(s, v.name) } : {}),
@@ -97,6 +101,10 @@ export function statusOf(s: Snapshot) {
     ...(s.subscribers ? { subscribers: s.subscribers.ok
       ? s.subscribers.items.map((u) => ({ id: u.id, pending: u.pending, blocked: u.blocked, last_seen: u.last_seen }))
       : { error: s.subscribers.error } } : {}),
+    ...(s.publishing ? { publishing: { app: s.publishing.app, instances: s.publishing.instances.map((i) => ({
+      name: i.name, up: i.up, since: i.since, ...(i.health?.published !== undefined ? { published: i.health.published } : {}), ...(i.public ? { public: i.public } : {}),
+      ...deployedOf(i.health), ...(!i.up ? { error: i.health?.error } : {}),
+    })) } } : {}),
     ...(s.skills ? { skills: { ref: s.skills.version.ref, ...(s.skills.version.commit ? { commit: s.skills.version.commit.slice(0, 7) } : {}), count: s.skills.names.length, ...upstreamOf(s.skills.upstream) } } : {}),
     tools_total: s.tools_total,
     ...(s.tool_budget !== undefined ? { tool_budget: s.tool_budget } : {}),

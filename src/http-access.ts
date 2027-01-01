@@ -23,8 +23,8 @@ function privatePeer(address = '') {
 }
 const remoteKeys = new Map<string, JWTVerifyGetKey>();
 
-/** What anyone may see, on the visitors' port: the public page, a service's page under /services/, and their icon. */
-export const isPublicPath = (pathname: string) => pathname === '/' || pathname === '/favicon.svg' || pathname === '/tools' || pathname === '/skills' || pathname === '/subscribers' || /^\/services\/[^/]+$/.test(pathname);
+/** What anyone may see, on the visitors' port: the tabs, a service's page under /services/, and their icon. */
+export const isPublicPath = (pathname: string) => pathname === '/' || pathname === '/favicon.svg' || pathname === '/tools' || pathname === '/skills' || pathname === '/subscribers' || pathname === '/publishing' || /^\/services\/[^/]+$/.test(pathname);
 
 /** Private HTTP listener only: the LAN, or a verified Access token. Visitors have a port of their own (servePublic). */
 export async function authorizeRequest(req: IncomingMessage, config: RequestAccessConfig, keys?: JWTVerifyGetKey) {

@@ -4,7 +4,7 @@ import path from "node:path";
 import type { JWTVerifyGetKey } from "jose";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
-import { dashboardPage, servicePage, skillsPage, subscribersPage, toolsPage } from "./dashboard.js";
+import { dashboardPage, servicePage, publishingPage, skillsPage, subscribersPage, toolsPage } from "./dashboard.js";
 import { FAVICON } from "./favicon.js";
 import { AccessError, authorizeRequest, isPublicPath, requestAccessConfig, type RequestAccessConfig } from "./http-access.js";
 import { VERSION, createServer } from "./mcp.js";
@@ -16,7 +16,7 @@ import { toolUsageMap } from "./skills.js";
  * /mcp is open on the LAN and, through Cloudflare, to a verified Access token, as everything on this port is. The
  * public page at / is also on servePublic's port, for anyone: it shows nothing a stranger shouldn't see. So is
  * /services/<name>, one service's page (for a third party, the only page it has), and the other tabs: /tools,
- * every tool by the group the suite config puts it in; /skills; and /subscribers.
+ * every tool by the group the suite config puts it in; /skills; /subscribers; and /publishing.
  * Everything else is LAN only (a 404 through the tunnel): the admin page at /admin and its POST /admin/poll (and,
  * with skills.auto_sync, POST /admin/skills/rollback and /admin/skills/resume), /health, GET /api/status (the last poll in full), and POST /api/poll (poll now, e.g. after a deploy).
  */
@@ -71,12 +71,13 @@ function sendPublic(poller: Poller, req: http.IncomingMessage, res: http.ServerR
     return done(res.writeHead(200, { "content-type": "image/svg+xml; charset=utf-8", "cache-control": "public, max-age=86400", "x-content-type-options": "nosniff" })
       .end(req.method === "HEAD" ? undefined : FAVICON));
   }
-  // The public tabs. Each page is undefined when the suite has nothing for it (no subscriber registry).
+  // The public tabs. Each page is undefined when the suite has nothing for it (no subscriber registry, or no publishing app).
   const tabPages: Record<string, () => string | undefined> = {
     "/": () => dashboardPage(poller.snapshot, poller.config.suite, { lan }),
     "/tools": () => toolsPage(poller.snapshot, poller.config.suite, poller.config.portals, toolUsageMap(poller.skills), { lan }),
     "/skills": () => skillsPage(poller.snapshot, poller.config.suite, { lan }),
     "/subscribers": () => subscribersPage(poller.snapshot, poller.config.suite, { lan }),
+    "/publishing": () => publishingPage(poller.snapshot, poller.config.suite, { lan }),
   };
   const tabPage = Object.hasOwn(tabPages, url.pathname) ? tabPages[url.pathname] : undefined;
   if (tabPage) {
@@ -192,7 +193,7 @@ export function serveHttp(poller: Poller, options: ServeOptions): Promise<http.S
   });
   return new Promise((resolve) => server.listen(options.port, options.host, () => {
     const a = server.address();
-    console.error(`${name} ${VERSION} listening on ${typeof a === "object" && a ? `${a.address}:${a.port}` : options.port} (/, /tools, /skills, /subscribers, /admin, /mcp, /health)`);
+    console.error(`${name} ${VERSION} listening on ${typeof a === "object" && a ? `${a.address}:${a.port}` : options.port} (/, /tools, /skills, /subscribers, /publishing, /admin, /mcp, /health)`);
     resolve(server);
   }));
 }
