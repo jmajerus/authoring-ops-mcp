@@ -805,6 +805,23 @@ endpoints:
 `);
     expect(() => gatusConfig(config)).toThrow(/no uptime section/);
 
+    // The public page, only when the config says where: at its public address, and by its heading, not just a 200.
+    expect(() => withUptime({ url: "http://g:8080", public_page: "ops" })).toThrow(/uptime.public_page/);
+    const visited = withUptime({ url: "http://g:8080", public_page: "https://ops.example/" });
+    expect(gatusConfig(visited)).toContain(`  - name: "test-ops-public"
+    group: "test"
+    url: "https://ops.example/"
+    interval: 60s
+    conditions:
+      - "[STATUS] == 200"
+      - "[BODY] == pat(*<h1>test suite*)"
+`);
+    expect(dashboardPage(await world(undefined, undefined, visited).poller.poll(), "test")).toContain("<h1>test suite");
+    // The name as the page escapes it, and nothing Gatus's patterns would read as their own.
+    const odd = parseConfig({ ...JSON.parse(JSON.stringify(config)), suite: "R&D [lab]", uptime: { url: "http://g:8080", public_page: "https://ops.example/" } });
+    expect(gatusConfig(odd)).toContain(`"[BODY] == pat(*<h1>R&#38;D ?lab] suite*)"`);
+    expect(dashboardPage(await world(undefined, undefined, odd).poller.poll(), odd.suite)).toContain("<h1>R&#38;D [lab] suite");
+
     const s = await world(undefined, undefined, suite).poller.poll();
     expect(s.services[0].uptime).toEqual({ page: "http://g:8080/endpoints/test_a-mcp", api: "http://g:8080/api/v1/endpoints/test_a-mcp/response-times" });
     const now = Date.parse("2026-11-16T12:00:00Z");

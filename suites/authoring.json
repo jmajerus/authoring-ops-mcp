@@ -108,5 +108,5 @@
     "repo": "jmajerus/authoring-skills",
     "auto_sync": true
   },
-  "uptime": { "url": "http://gatus.localdomain:8080", "group": "authoring", "alerts": ["gotify"] }
+  "uptime": { "url": "http://gatus.localdomain:8080", "group": "authoring", "alerts": ["gotify"], "public_page": "https://authoring-ops.majerus.us/" }
 }

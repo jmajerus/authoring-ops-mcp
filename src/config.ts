@@ -99,8 +99,9 @@ export interface SuiteConfig {
   self?: { repo?: string; public?: string; admin?: string; portal_server?: string; health?: string };
   /** Gatus, which checks each service's /health, keeps response times, and sends alerts: its address, and the
    *  group the suite's checks are in. `npm run uptime` writes Gatus's checks from this config; the LAN pages link
-   *  them and show their response times. The server never reads it. */
-  uptime?: { url: string; group: string; alerts?: string[] };
+   *  them and show their response times. The server never reads it. `public_page` is the public overview's
+   *  address, for Gatus to check as a visitor gets it. */
+  uptime?: { url: string; group: string; alerts?: string[]; public_page?: string };
 }
 
 /** Gatus's key for a service's check: the group and the name, lowercased, each with " /_,.#+&" made "-". */
@@ -235,13 +236,14 @@ function parsePublishing(raw: unknown, taken: string[]): PublishingConfig {
 /** In src/skill-tree.mjs, so the deploy's vendor script checks the same. */
 const parseSkills = (raw: unknown): SkillsConfig => parseSkillsConfig(raw);
 
-function parseUptime(raw: unknown, suite: string): { url: string; group: string; alerts?: string[] } {
+function parseUptime(raw: unknown, suite: string): { url: string; group: string; alerts?: string[]; public_page?: string } {
   if (!isObject(raw)) throw new Error("uptime must be { url, group }.");
   if (raw.monitors !== undefined) throw new Error("uptime.monitors is gone: Gatus finds each check by its group and name. Give uptime.group.");
   if (raw.alerts !== undefined && !Array.isArray(raw.alerts)) throw new Error("uptime.alerts must list Gatus alert provider types, such as [\"ntfy\"].");
   return {
     url: httpUrl(raw.url, "uptime.url", true).replace(/\/+$/, ""), group: raw.group === undefined ? suite : text(raw.group, "uptime.group"),
     ...(Array.isArray(raw.alerts) && raw.alerts.length ? { alerts: raw.alerts.map((a, i) => text(a, `uptime.alerts[${i}]`)) } : {}),
+    ...(raw.public_page !== undefined ? { public_page: httpUrl(raw.public_page, "uptime.public_page", true) } : {}),
   };
 }
 
