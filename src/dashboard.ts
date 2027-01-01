@@ -20,7 +20,7 @@ export interface PageOptions {
   now?: number;
 }
 
-const esc = (value: unknown) => String(value ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+export const esc = (value: unknown) => String(value ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 /** "3 d", "5 h", "12 min": how long ago, to the nearest unit worth reading. */
 export function ago(iso: string | null | undefined, now: number): string {

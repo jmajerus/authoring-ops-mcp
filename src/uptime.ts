@@ -1,4 +1,5 @@
 import type { SuiteConfig } from "./config.js";
+import { esc } from "./dashboard.js";
 
 /**
  * Gatus's checks for the suite, written from the suite config by `npm run uptime`: one endpoint per service with
@@ -21,8 +22,10 @@ export function gatusConfig(config: SuiteConfig, source = "the suite config"): s
     else if (s.mcp) checks.push({ name: s.name, url: s.mcp, conditions: ["[CONNECTED] == true", "[STATUS] < 500"] });
   }
   if (config.self?.health) checks.push({ name: `${config.suite}-ops-mcp`, url: config.self.health, conditions: ["[STATUS] == 200", "[BODY].ok == true"] });
-  // The heading too: a sign-in page in front of the public one would also answer 200.
-  if (public_page) checks.push({ name: `${config.suite}-ops-public`, url: public_page, conditions: ["[STATUS] == 200", `[BODY] == pat(*<h1>${config.suite} suite*)`] });
+  // The heading too: a sign-in page in front of the public one would also answer 200. The name as the page writes
+  // it, escaped, with ? (any one character) for what Gatus's patterns would read as their own.
+  const heading = `<h1>${esc(config.suite).replace(/[*?[\\]/g, "?")} suite`;
+  if (public_page) checks.push({ name: `${config.suite}-ops-public`, url: public_page, conditions: ["[STATUS] == 200", `[BODY] == pat(*${heading}*)`] });
 
   const lines = [
     `# Written by authoring-ops-mcp's \`npm run uptime\` from ${source}. Don't edit it here: change that and run it again.`,
