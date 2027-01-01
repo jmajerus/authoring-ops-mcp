@@ -1,7 +1,7 @@
 import type { PortalConfig, ServiceConfig } from "./config.js";
 
 /**
- * What each Cloudflare MCP portal really exposes, read from Cloudflare's API with a read-only token, to compare
+ * What each Cloudflare MCP portal really exposes, read from Cloudflare's API to compare
  * with what the suite config says it should. This server only reads: a portal is changed in the dashboard, or by
  * a command someone runs by hand.
  *

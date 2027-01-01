@@ -3,7 +3,7 @@ import { type CloudflareGet, type CloudflarePost, type CloudflarePut, Cloudflare
 
 /**
  * Sets each Cloudflare portal to what the suite config says, for `npm run portals -- plan | apply`, run by hand
- * with a token that can write (CLOUDFLARE_PORTALS_WRITE_TOKEN). The server itself never calls this.
+ * with CLOUDFLARE_MCP_PORTAL_TOKEN. The server itself never calls this.
  *
  * Every suite server a portal should have gets an allowlist: default_disabled, and each of its tools named, on if
  * the portal's list has it and off if not, so a tool the server adds later stays hidden until a list takes it.

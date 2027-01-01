@@ -25,13 +25,12 @@ import { Store } from "./store.js";
  *   ops uptime [file]   Gatus's checks for the suite, from the suite config: printed, or written to file.
  *                       npm run uptime:install (tools/uptime.mjs) puts them on the Gatus host.
  *   ops portals plan    What apply would change in each portal, tool by tool. Reads only.
- *   ops portals apply   With CLOUDFLARE_PORTALS_WRITE_TOKEN (Zero Trust Edit): has Cloudflare sync each suite
+ *   ops portals apply   With CLOUDFLARE_MCP_PORTAL_TOKEN (MCP Portals Edit): has Cloudflare sync each suite
  *                       server the lists name, sets each portal to its list, checks it again, and has the deployed
- *                       server poll now (self.health's /api/poll) so its pages show the result. The write token
- *                       stays on the machine it's run from: never deployed. npm run deploy runs it when the
- *                       portal lists changed.
+ *                       server poll now (self.health's /api/poll) so its pages show the result. npm run deploy
+ *                       runs it when the portal lists changed.
  *
- * With CLOUDFLARE_ACCOUNT_ID and a read-only CLOUDFLARE_PORTALS_TOKEN set, serve and status read the portals too.
+ * With CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_MCP_PORTAL_TOKEN set, serve and status read the portals too.
  */
 
 const stateFile = () => process.env.OPS_STATE ?? "data/state.json";
@@ -46,9 +45,11 @@ const deployed = () => () => {
   try { return readHealth({ deployed: JSON.parse(fs.readFileSync(path.join(path.dirname(stateFile()), "deployed.json"), "utf8")) }, "").deployed; } catch { return undefined; }
 };
 
-/** Cloudflare's API with the read-only portals token, when both settings are there. */
+const PORTAL_SETTINGS = "Set CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_MCP_PORTAL_TOKEN (Account: MCP Portals Edit) in .env.";
+
+/** Cloudflare's API with the MCP portals' token, when both settings are there. */
 const cloudflare = (): CloudflareGet | undefined => {
-  const account = process.env.CLOUDFLARE_ACCOUNT_ID?.trim(), token = process.env.CLOUDFLARE_PORTALS_TOKEN?.trim();
+  const account = process.env.CLOUDFLARE_ACCOUNT_ID?.trim(), token = process.env.CLOUDFLARE_MCP_PORTAL_TOKEN?.trim();
   return account && token ? cloudflareGet(account, token) : undefined;
 };
 
@@ -56,7 +57,7 @@ const cloudflare = (): CloudflareGet | undefined => {
 async function portals(raw: boolean) {
   const config: SuiteConfig = loadConfig();
   const get = cloudflare();
-  if (!get) throw new Error("Set CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_PORTALS_TOKEN (read-only: Account: Zero Trust Read) in .env.");
+  if (!get) throw new Error(PORTAL_SETTINGS);
   if (raw) {
     const servers = await get("/access/ai-controls/mcp/servers");
     const list = await get("/access/ai-controls/mcp/portals");
@@ -102,10 +103,8 @@ async function portalsPlan(apply: boolean) {
   const config: SuiteConfig = loadConfig();
   if (!config.portals) throw new Error("The suite config has no portals.");
   const account = process.env.CLOUDFLARE_ACCOUNT_ID?.trim();
-  const token = (apply ? process.env.CLOUDFLARE_PORTALS_WRITE_TOKEN : process.env.CLOUDFLARE_PORTALS_WRITE_TOKEN ?? process.env.CLOUDFLARE_PORTALS_TOKEN)?.trim();
-  if (!account || !token) throw new Error(apply
-    ? "Set CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_PORTALS_WRITE_TOKEN (Account: Zero Trust Edit) in .env."
-    : "Set CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_PORTALS_TOKEN (Account: Zero Trust Read) in .env.");
+  const token = process.env.CLOUDFLARE_MCP_PORTAL_TOKEN?.trim();
+  if (!account || !token) throw new Error(PORTAL_SETTINGS);
   const services = [...config.services, { name: `${config.suite}-ops-mcp`, ...(config.self?.portal_server ? { portal_server: config.self.portal_server } : {}) }];
   const get = cloudflareGet(account, token);
 

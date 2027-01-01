@@ -106,8 +106,8 @@ A tool you keep adding `authoring-ext` for while writing belongs in `reading`. T
   snake_case name counts wherever it appears, a one-word name only in backticks. One finding per service. This
   server's own text says where `findings` is from the config.
 
-A portal's `hostname` is how its settings are found in Cloudflare. With `CLOUDFLARE_ACCOUNT_ID` and a read-only
-`CLOUDFLARE_PORTALS_TOKEN` (Account: Zero Trust Read), the server reads each portal hourly, or at once on a
+A portal's `hostname` is how its settings are found in Cloudflare. With `CLOUDFLARE_ACCOUNT_ID` and
+`CLOUDFLARE_MCP_PORTAL_TOKEN` (Account: MCP Portals Edit), the server reads each portal hourly, or at once on a
 poll by hand, and compares what it exposes with its list. These are findings too:
 - no portal with that hostname;
 - tools a portal exposes that its list leaves out, or leaves off that its list has: one finding per portal and
@@ -136,16 +136,15 @@ read. `npm run deploy` runs it after a deploy when the portal lists, or which Cl
 changed since the commit the server ran (`--skip-portals` to not). Adding a tool to a portal is then: put it in
 the list, commit, `npm run deploy`.
 
-`apply` needs `CLOUDFLARE_PORTALS_WRITE_TOKEN` (Account: Zero Trust Edit), which stays out of the deploy; `plan` uses it
-if set, else the read-only token. Each suite server a portal should have gets an allowlist (`default_disabled`,
-with every tool named: on if the list has it, off if not), so a tool a server adds later stays hidden until a list
-takes it, and the check names it unsorted. A suite server with none of its tools in a portal's list is unlinked.
-Kept as they are: servers that are no part of the suite, the portal's other settings, tool aliases and
-descriptions, each link's `on_behalf`, and the prompts a linked server shows (a newly linked one shows none).
-Cloudflare replaces a portal's whole server list on each update, so `apply` sends every server; it sets the
-portals that only add tools first, so no tool drops out of both along the way. A service with no Cloudflare server
-yet is named in the plan: add it under MCP servers in the dashboard first. Clients see the change when they
-reconnect.
+`plan` and `apply` use the same token, which has the name that Concept Clusters' portal sync gives it. Each suite
+server a portal should have gets an allowlist (`default_disabled`, with every tool named: on if the list has it, off
+if not), so a tool a server adds later stays hidden until a list takes it, and the check names it unsorted. A suite
+server with none of its tools in a portal's list is unlinked. Kept as they are: servers that are no part of the suite,
+the portal's other settings, tool aliases and descriptions, each link's `on_behalf`, and the prompts a linked server
+shows (a newly linked one shows none). Cloudflare replaces a portal's whole server list on each update, so `apply`
+sends every server; it sets the portals that only add tools first, so no tool drops out of both along the way. A
+service with no Cloudflare server yet is named in the plan: add it under MCP servers in the dashboard first. Clients
+see the change when they reconnect.
 
 ## Skills
 
