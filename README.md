@@ -66,7 +66,9 @@ Response times and alerts are Gatus's, not this server's: `uptime` gives its add
 checks are in (`{ "url": "http://gatus.localdomain:8080", "group": "authoring", "alerts": ["ntfy"] }`).
 `npm run uptime` writes Gatus's checks from this file: one per service, its `/health` returning 200 and
 `"ok": true` every minute (a service with no `/health`, zotero-mcp, only has to answer at its MCP address, with no
-session opened), and this server's by `self.health`. `npm run uptime:install` puts it on the Gatus host
+session opened), and this server's by `self.health`. With `uptime.public_page`, it also checks the public overview
+at its public address, as a visitor gets it (200, and the page's own heading), which `/health` says nothing about:
+it goes through Cloudflare and the tunnel to port 8001. `npm run uptime:install` puts it on the Gatus host
 (`GATUS_DEPLOY_HOST`, default `authoring@gatus.localdomain`, the same `authoring` login and password as the
 deploys) as `authoring-suite.yaml` in Gatus's config folder, beside the host's own files, which hold the alert
 providers (`alerts` names their types; how each alerts is its `default-alert` there). It restarts Gatus when
