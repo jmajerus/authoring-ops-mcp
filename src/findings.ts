@@ -344,7 +344,7 @@ function portalFindings(config: SuiteConfig, portals: PortalConfig[], services: 
   const repo = config.self?.repo ?? `${config.suite}-ops-mcp`;
   const self = `${config.suite}-ops-mcp`;
   if (!state.ok) {
-    return [{ id: "source:portals", severity: "drift", fix: "CLOUDFLARE_PORTALS_TOKEN (read-only)", summary: "The portals' settings can't be read from Cloudflare.", detail: state.error, after_minutes: 30 }];
+    return [{ id: "source:portals", severity: "drift", fix: "CLOUDFLARE_MCP_PORTAL_TOKEN", summary: "The portals' settings can't be read from Cloudflare.", detail: state.error, after_minutes: 30 }];
   }
   const found: Candidate[] = [];
   for (const read of state.portals) {

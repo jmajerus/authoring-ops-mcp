@@ -14,7 +14,7 @@ import { vendorSkills } from "./vendor-skills.mjs";
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const NAME = "authoring-ops-mcp";
 const HOST = process.env.OPS_DEPLOY_HOST ?? `authoring@${NAME}.localdomain`;
-const ENV_NAMES = ["ACCESS_TEAM_DOMAIN", "OPS_POLL_SECONDS", "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_PORTALS_TOKEN"];
+const ENV_NAMES = ["ACCESS_TEAM_DOMAIN", "OPS_POLL_SECONDS", "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_MCP_PORTAL_TOKEN"];
 
 const USAGE = `Usage: npm run deploy -- [--provision | --env | --authorize <service>] [--skip-tests] [--skip-portals]
 
@@ -25,7 +25,7 @@ const USAGE = `Usage: npm run deploy -- [--provision | --env | --authorize <serv
                    Then, if the portal lists (or which Cloudflare server is which service) changed since
                    the commit the server ran, runs npm run portals -- apply: syncs the servers in
                    Cloudflare, sets each portal to its list, and has the server poll. Needs
-                   CLOUDFLARE_PORTALS_WRITE_TOKEN in .env; without it, says to run that by hand
+                   CLOUDFLARE_MCP_PORTAL_TOKEN in .env; without it, says to run that by hand
   --provision      one-time setup of the LXC (Node 22, ops user, directories)
   --env            copy the server's settings from .env into its /etc/${NAME}/env (mode 0640) and
                    restart: ${ENV_NAMES.join(", ")}.
@@ -203,8 +203,8 @@ function setPortals(previous) {
     if (was) changed = portalSettings(was) !== portalSettings(fs.readFileSync(path.resolve(root, SUITE), "utf8"));
   } catch { /* the previous commit or its config isn't here: set them to be sure */ }
   if (!changed) return console.log("\nThe portal lists haven't changed since the last deploy: the portals are left as they are.");
-  if (!process.env.CLOUDFLARE_PORTALS_WRITE_TOKEN?.trim()) {
-    return console.log("\nThe portal lists changed, but CLOUDFLARE_PORTALS_WRITE_TOKEN isn't set: run npm run portals -- apply where it is.");
+  if (!process.env.CLOUDFLARE_MCP_PORTAL_TOKEN?.trim()) {
+    return console.log("\nThe portal lists changed, but CLOUDFLARE_MCP_PORTAL_TOKEN isn't set: run npm run portals -- apply where it is.");
   }
   console.log("\nThe portal lists changed since the last deploy: setting the portals.\n");
   try {

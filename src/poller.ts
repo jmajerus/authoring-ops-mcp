@@ -119,7 +119,7 @@ export interface PollerDeps {
   readInstalled?: ReadInstalled;
   /** What this server's own deploy recorded (deployed.json), for its row. Read every poll: a deploy changes it. */
   deployed?: () => Deployed | undefined;
-  /** Cloudflare's API, with a read-only token: what each portal exposes. Unset: the portals aren't read. */
+  /** Cloudflare's API, only read from here: what each portal exposes. Unset: the portals aren't read. */
   cloudflare?: CloudflareGet;
   /** The synced skills' folder (OPS_SKILLS_LIVE), for skills.auto_sync. Unset: nothing is synced at run time. */
   liveSkills?: LiveSkills;

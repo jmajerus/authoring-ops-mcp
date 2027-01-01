@@ -630,7 +630,7 @@ describe("skills", () => {
     api["/access/ai-controls/mcp/servers"] = new Error("Cloudflare: HTTP 403, Authentication error");
     await poller.poll(true);
     w.tick(31);
-    expect((await poller.poll(true)).findings.find((f) => f.id === "source:portals")).toMatchObject({ detail: "Cloudflare: HTTP 403, Authentication error", fix: "CLOUDFLARE_PORTALS_TOKEN (read-only)" });
+    expect((await poller.poll(true)).findings.find((f) => f.id === "source:portals")).toMatchObject({ detail: "Cloudflare: HTTP 403, Authentication error", fix: "CLOUDFLARE_MCP_PORTAL_TOKEN" });
   });
 
   it("reports text in the skills' portal that sends an agent to a tool only another portal has", async () => {
