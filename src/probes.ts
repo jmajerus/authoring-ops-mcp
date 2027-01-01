@@ -46,6 +46,8 @@ export interface HealthState {
   /** The contract's optional dependencies: a service's own view of what it relies on. */
   dependencies?: { name: string; ok: boolean }[];
   admin?: string;
+  /** A publishing instance's: how many pieces readers can see. */
+  published?: number;
   checked_at: string;
 }
 
@@ -93,6 +95,7 @@ export function readHealth(body: unknown, at: string): HealthState {
     } } : {}),
     ...(Array.isArray(body.dependencies) ? { dependencies: body.dependencies.filter(isObject).filter((c) => typeof c.name === "string").map((c) => ({ name: c.name as string, ok: c.ok !== false })) } : {}),
     ...(admin && /^https?:\/\//.test(admin) ? { admin } : {}),
+    ...(countOrNull(body.published) !== null ? { published: body.published as number } : {}),
     checked_at: at,
   };
 }

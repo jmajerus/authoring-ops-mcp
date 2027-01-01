@@ -128,6 +128,10 @@ const closeWords = (reason: string) => reason.replace("_", " ");
 
 const attention = (n: number) => pill("stale", `${n} need${n === 1 ? "s" : ""} attention`);
 
+const GATUS_HEAD = `<th title="average response time over 24 hours, from Gatus">24h</th>`;
+const uptimeBadge = ({ uptime }: ServiceState) =>
+  uptime ? `<a href="${esc(uptime.page)}"><img src="${esc(`${uptime.api}/24h/badge.svg`)}" alt="response time, 24 hours" height="20"></a>` : "";
+
 function servicesTable(s: Snapshot, now: number, admin: boolean, lan: boolean): string {
   // Gatus is on the LAN: its response-time badges only where the reader is too.
   const gatus = (admin || lan) && s.services.some((v) => v.uptime);
@@ -167,15 +171,15 @@ function servicesTable(s: Snapshot, now: number, admin: boolean, lan: boolean): 
     }
     return `<tr><td>${name}</td><td>${pill(v.up ? "up" : "down", v.up ? "up" : "down")} <span class="s">${time(v.since, now)}</span></td>
 <td>${esc(v.health?.version ?? v.tools?.version)}</td><td><code>${commit}</code></td><td>${time(d?.at, now)}</td>
-<td class="n">${v.tools ? v.tools.names.length : ""}</td><td>${needs}</td><td class="w">${notes}</td>${gatus ? `<td>${v.uptime ? `<a href="${esc(v.uptime.page)}"><img src="${esc(`${v.uptime.api}/24h/badge.svg`)}" alt="response time, 24 hours" height="20"></a>` : ""}</td>` : ""}${admin ? `<td>${v.admin ? link(v.admin, "admin") : ""}</td>` : ""}</tr>`;
+<td class="n">${v.tools ? v.tools.names.length : ""}</td><td>${needs}</td><td class="w">${notes}</td>${gatus ? `<td>${uptimeBadge(v)}</td>` : ""}${admin ? `<td>${v.admin ? link(v.admin, "admin") : ""}</td>` : ""}</tr>`;
   }).join("\n");
-  return `<div class="wrap"><table><thead><tr><th>Service</th><th>State, for</th><th>Version</th><th>Commit</th><th>Deployed</th><th class="n"><a href="/tools">Tools</a></th><th>Needs attention</th><th></th>${gatus ? `<th title="average response time over 24 hours, from Gatus">24h</th>` : ""}${admin ? "<th></th>" : ""}</tr></thead>
+  return `<div class="wrap"><table><thead><tr><th>Service</th><th>State, for</th><th>Version</th><th>Commit</th><th>Deployed</th><th class="n"><a href="/tools">Tools</a></th><th>Needs attention</th><th></th>${gatus ? GATUS_HEAD : ""}${admin ? "<th></th>" : ""}</tr></thead>
 <tbody>${rows}</tbody></table></div>${elsewhere(s)}`;
 }
 
 /** Findings whose fix is in no service: one line, the count and where. */
 function elsewhere(s: Snapshot): string {
-  const rest = s.findings.filter((f) => !ownerOf(f, s.services));
+  const rest = s.findings.filter((f) => !f.instance && !ownerOf(f, s.services));
   if (!rest.length) return "";
   const where = [...new Set(rest.map((f) => f.fix))];
   return `<p>${attention(rest.length)} <span class="s">outside the services: ${esc(where.join("; "))}</span></p>`;
@@ -200,6 +204,35 @@ function subscribersTable(s: Snapshot, now: number, admin: boolean, heading: "h1
   }).join("\n");
   return `<${heading}>Terminology subscribers${subs.head !== undefined ? ` <span class="s">head ${esc(subs.head)}</span>` : ""}</${heading}>
 <div class="wrap"><table><thead><tr><th>Subscriber</th><th>State</th><th>Schemes</th><th>Last seen</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+
+/** How the publishing instances stand: for their page's card on the overview. */
+function publishingState({ instances }: NonNullable<Snapshot["publishing"]>, findings: Finding[]): string {
+  const down = instances.filter((i) => !i.up).length, open = findings.filter((f) => f.instance).length;
+  return down ? pill("down", `${down} down`) : open ? attention(open) : pill("up", "all up");
+}
+
+/** The instances in a table. Where each is run, and what a failing one said, are for the LAN and the admin page. */
+function publishingTable(s: Snapshot, now: number, admin: boolean, lan: boolean, heading: "h1" | "h2" = "h2"): string {
+  if (!s.publishing) return "";
+  const { app, repo, instances } = s.publishing;
+  const inside = admin || lan;
+  const gatus = inside && instances.some((i) => i.uptime);
+  const rows = instances.map((i) => {
+    const d = i.health?.deployed;
+    const open = s.findings.filter((f) => f.instance === i.name).length;
+    const notes = [
+      d?.branch && d.branch !== "main" ? pill("stale", d.branch) : "", d?.dirty ? pill("stale", "uncommitted changes") : "",
+      admin && !i.up ? `<span class="s">${esc(i.health?.error)}</span>` : "",
+    ].filter(Boolean).join(" ");
+    const commit = d?.commit ? link(admin && repo ? `https://github.com/${repo}/commit/${d.commit}` : undefined, d.commit.slice(0, 7)) : "";
+    return `<tr><td>${link(inside ? i.admin : undefined, i.name)}</td><td>${pill(i.up ? "up" : "down", i.up ? "up" : "down")} <span class="s">${time(i.since, now)}</span></td>
+<td class="n">${esc(i.health?.published)}</td><td>${i.public ? link(i.public, new URL(i.public).host) : ""}</td><td><code>${commit}</code></td><td>${time(d?.at, now)}</td>
+<td>${open ? attention(open) : ""}</td><td class="w">${notes}</td>${gatus ? `<td>${uptimeBadge(i)}</td>` : ""}</tr>`;
+  }).join("\n");
+  return `<${heading}>Publishing</${heading}>
+<p class="s">Each instance of ${esc(app)} keeps one site's pieces, and takes them through review to where they are published. The count is of pieces that readers can see now.</p>
+<div class="wrap"><table><thead><tr><th>Instance</th><th>State, for</th><th class="n">Published</th><th>Site</th><th>Commit</th><th>Deployed</th><th>Needs attention</th><th></th>${gatus ? GATUS_HEAD : ""}</tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 
 /** Whether every tool the skills call is still listed: for the skills page and its card on the overview. */
@@ -384,15 +417,16 @@ export const servicePath = (name: string) => `/services/${encodeURIComponent(nam
 const pageHead = (title: string) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="refresh" content="60"><title>${esc(title)}</title><link rel="icon" href="/favicon.svg" type="image/svg+xml"><style>${STYLE}</style></head><body>`;
 
-export type Tab = "overview" | "tools" | "skills" | "subscribers" | "admin";
+export type Tab = "overview" | "tools" | "skills" | "subscribers" | "publishing" | "admin";
 
 /**
- * The row of tabs across the top of every page. Subscribers only for a suite that has a registry (or before the
- * first poll says); Admin only on the LAN, where it opens.
+ * The row of tabs across the top of every page. Subscribers only for a suite that has a registry, and Publishing for
+ * one that has a publishing app (or before the first poll says); Admin only on the LAN, where it opens.
  */
 function tabs(current: Tab | undefined, s: Snapshot | undefined, lan: boolean): string {
   const all: [Tab, string, string][] = [["overview", "Overview", "/"], ["tools", "Tools", "/tools"], ["skills", "Skills", "/skills"]];
   if (!s || s.subscribers) all.push(["subscribers", "Subscribers", "/subscribers"]);
+  if (!s || s.publishing) all.push(["publishing", "Publishing", "/publishing"]);
   if (lan || current === "admin") all.push(["admin", "Admin", "/admin"]);
   return `<nav class="tabs" aria-label="Pages">${all.map(([tab, label, href]) => `<a href="${href}"${tab === current ? ' aria-current="page"' : ""}>${label}</a>`).join("")}</nav>`;
 }
@@ -626,6 +660,18 @@ ${subscribersTable(s, now, false, "h1")}
 </body></html>`;
 }
 
+/** The publishing tab: each site's instance, whether it is up, and how much it has published. Undefined for a suite
+ *  with no publishing app. */
+export function publishingPage(s: Snapshot | undefined, suite: string, options: PageOptions = {}): string | undefined {
+  const { lan = false, now = Date.now() } = options;
+  if (!s) return waiting(suite, "Publishing", "publishing", lan);
+  if (!s.publishing) return undefined;
+  return `${top(`publishing · ${s.suite} suite`, "publishing", s, lan)}
+${publishingTable(s, now, false, lan, "h1")}
+<p class="s">${polled(s.polled_at, now)}</p>
+</body></html>`;
+}
+
 /** The card's word on the skills repository: only when it has something not served (a newer tag says so in the pill). */
 function upstreamCard(s: Snapshot): string {
   const u = s.skills?.upstream;
@@ -644,6 +690,7 @@ function tabCards(s: Snapshot): string {
 ${card("/tools", s.tools_total, home ? `tools · ${sum(home.groups)} in the ${home.name} portal` : "tools", toolState)}
 ${s.skills ? card("/skills", s.skills.names.length, `skills at ${s.skills.version.ref}`, [skillsState(s), upstreamCard(s)].filter(Boolean).join("<br>")) : card("/skills", 0, "skills in this release", "")}
 ${s.subscribers ? card("/subscribers", s.subscribers.items.length, "terminology subscribers", subscribersState(s)) : ""}
+${s.publishing ? card("/publishing", s.publishing.instances.length, `publishing instance${s.publishing.instances.length === 1 ? "" : "s"}`, publishingState(s.publishing, s.findings)) : ""}
 </div>`;
 }
 
@@ -651,13 +698,14 @@ export function dashboardPage(s: Snapshot | undefined, suite: string, options: P
   const { admin = false, lan = false, now = Date.now() } = options;
   const tab: Tab = admin ? "admin" : "overview";
   if (!s) return `${top(`${suite} ops${admin ? " admin" : ""}`, tab, undefined, lan || admin)}<h1>${esc(suite)} suite</h1><p class="s">The first poll is still running. This page reloads by itself.</p></body></html>`;
-  const down = s.services.filter((v) => !v.up).length;
+  const down = [...s.services, ...(s.publishing?.instances ?? [])].filter((v) => !v.up).length;
   const open = s.findings.length;
   const overall = down ? pill("down", `${down} down`) : open ? attention(open) : pill("up", "all up");
   const budget = s.tool_budget !== undefined ? ` of a budget of ${s.tool_budget}` : "";
   // The overview sends the rest to their tabs; the admin page keeps everything on one page, for whoever is fixing it.
   const rest = admin
     ? `<p class="s">${s.tools_total} tools across the suite${budget}${s.services.some((v) => v.name === `${s.suite}-ops-mcp`) ? "" : `, counting this server's ${s.skills ? "four" : "two"}`}${portalsLine(s)}.</p>
+${publishingTable(s, now, admin, lan)}
 ${subscribersTable(s, now, admin)}
 ${skillsSection(s, "h2", now)}`
     : tabCards(s);

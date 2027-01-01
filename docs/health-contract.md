@@ -32,6 +32,7 @@ five servers returned on 2026-11-16, so most of it is already true. This server'
 | `deployed.dirty` | holdings-mcp, quote-mcp, iasp-mcp | a finding when `true`: the commit doesn't say what is running |
 | `service` | none | new and optional; the config already names each service |
 | `dependencies` | none | new and optional: `[{ name, ok }]`, the server's own view of what it relies on. A finding for each that is not ok |
+| `published` | iasp-publisher's instances | how many pieces readers can see: a number, shown on the publishing page |
 | `admin` | none | new and optional: a link on the service's row, overriding the config's |
 
 ## Where the servers differ today

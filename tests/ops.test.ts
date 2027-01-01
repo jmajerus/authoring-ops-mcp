@@ -8,7 +8,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { describe, expect, it } from "vitest";
 import { gatusKey, parseConfig } from "../src/config.js";
-import { ago, dashboardPage, servicePage, skillsPage, subscribersPage, toolsPage } from "../src/dashboard.js";
+import { ago, dashboardPage, publishingPage, servicePage, skillsPage, subscribersPage, toolsPage } from "../src/dashboard.js";
 import { highestTag } from "../src/github.js";
 import { VERSION } from "../src/version.js";
 import { createServer, instructions, ownDescriptions, statusOf } from "../src/mcp.js";
@@ -61,6 +61,8 @@ function world(skills?: SkillSet, readInstalled?: ReadInstalled, suite = config,
     now: new Date("2026-11-16T12:00:00Z"),
     listed: 0,
     health: { ok: true, version: "1.0.0", deployed: { branch: "main", commit: "abcdef0123456789", at: "2026-11-15T12:00:00Z" } } as unknown,
+    /** What /health answers at one address, where it isn't `health`. */
+    healthAt: {} as Record<string, unknown>,
     tools: { "http://a/mcp": ["one", "two"], "http://b/mcp": ["three"] } as Record<string, string[] | { names: string[]; version?: string; descriptions?: Record<string, string>; instructions?: string } | Error>,
     subscribers: { version: 7, subscribers: [{ id: "a-mcp", label: "A", schemes: ["s"], pending: 0, pendingBreaking: 0, blocked: null, lastSeen: "2026-11-16T11:59:00Z" }] } as unknown,
     checks: { checks: [{ name: "fine", result: "ok", count: 0, fix: "a-mcp", examples: [] }] } as unknown,
@@ -88,7 +90,7 @@ function world(skills?: SkillSet, readInstalled?: ReadInstalled, suite = config,
       return body;
     },
     fetchJson: async (url) => {
-      const body = url.endsWith("/health") ? w.health : url.includes("subscribers") ? w.subscribers : url.includes("/zotero/stats") ? w.stats : w.checks;
+      const body = url in w.healthAt ? w.healthAt[url] : url.endsWith("/health") ? w.health : url.includes("subscribers") ? w.subscribers : url.includes("/zotero/stats") ? w.stats : w.checks;
       if (body instanceof Error) throw body;
       return body;
     },
@@ -903,6 +905,89 @@ describe("vendoring the skills", () => {
     fs.rmSync(path.join(r.checkout, "survey/secret.md"));
     fs.symlinkSync("../shared", path.join(r.checkout, "survey/shared"));
     expect(() => vendorSkills({ worktree: true, from: r.checkout, out: r.out, suite: r.suite })).toThrow(/links to a folder/);
+  });
+});
+
+describe("the publishing app's instances", () => {
+  const publishing = {
+    app: "press", repo: "me/press",
+    instances: [
+      { name: "essays", health: "http://essays.localdomain/health", admin: "http://essays.localdomain/", public: "https://essays.example/" },
+      { name: "posts", health: "http://posts.localdomain/health", admin: "http://posts.localdomain/" },
+    ],
+  };
+  const withPublishing = (p: unknown = publishing, more = {}) => parseConfig({ ...JSON.parse(JSON.stringify(config)), ...more, publishing: p });
+  const healthy = (published: number) => ({ ok: true, published, deployed: { branch: "main", commit: "fedcba9876543210", at: "2026-11-15T12:00:00Z", dirty: false } });
+  const publishingWorld = (suite = withPublishing()) => {
+    const made = world(undefined, undefined, suite);
+    Object.assign(made.w.healthAt, { "http://essays.localdomain/health": healthy(34), "http://posts.localdomain/health": healthy(0) });
+    return made;
+  };
+
+  it("are named in the suite config, each with a name of its own", () => {
+    expect(withPublishing().publishing).toEqual(publishing);
+    const [essays] = publishing.instances;
+    for (const [instances, error] of [[[], /at least one/], [[essays, essays], /essays is listed twice/], [[{ ...essays, name: "a-mcp" }], /a-mcp is listed twice/], [[{ name: "x" }], /x.health/], [[{ ...essays, public: "essays.example" }], /essays.public/]] as const) {
+      expect(() => withPublishing({ ...publishing, instances })).toThrow(error);
+    }
+  });
+
+  it("have a tab, with their addresses on the LAN only", async () => {
+    const { poller } = publishingWorld();
+    const s = await poller.poll();
+    expect(s.findings).toEqual([]);
+    const visitors = publishingPage(s, "test")!;
+    expect(visitors).toContain(`<td>essays</td><td>${pillHtml("up", "up")}`);
+    expect(visitors).toContain(`<td class="n">34</td><td><a href="https://essays.example/">essays.example</a></td><td><code>fedcba9</code></td>`);
+    expect(visitors).toContain(`<td class="n">0</td><td></td>`);
+    expect(visitors).not.toContain("localdomain");
+    expect(publishingPage(s, "test", { lan: true })).toContain(`<a href="http://essays.localdomain/">essays</a>`);
+    expect(dashboardPage(s, "test")).toContain(`<a class="card" href="/publishing"><strong>2</strong><span class="s">publishing instances</span><br>${pillHtml("up", "all up")}</a>`);
+    expect(dashboardPage(s, "test", { admin: true })).toContain("https://github.com/me/press/commit/fedcba9876543210");
+    // They are no services: no tools are asked of them, and none are counted.
+    expect(s.services.map((v) => v.name)).toEqual(["a-mcp", "b-mcp"]);
+    expect(statusOf(s).publishing).toMatchObject({ app: "press", instances: [{ name: "essays", up: true, published: 34, public: "https://essays.example/", deployed: { commit: "fedcba9" } }, { name: "posts", published: 0 }] });
+  });
+
+  it("say what needs attention, each for itself", async () => {
+    const { w, poller } = publishingWorld();
+    await poller.poll();
+    w.tick(1);
+    w.healthAt["http://essays.localdomain/health"] = new Error("ECONNREFUSED 10.0.0.9");
+    w.healthAt["http://posts.localdomain/health"] = { ...healthy(0), deployed: { branch: "try", commit: "abc", dirty: true } };
+    const s = await poller.poll();
+    expect(s.findings.map((f) => [f.id, f.fix, f.instance])).toEqual(expect.arrayContaining([["down:essays", "me/press", "essays"], ["branch:posts", "me/press", "posts"], ["dirty:posts", "me/press", "posts"]]));
+    const page = publishingPage(s, "test", { now: w.now.getTime() })!;
+    expect(page).toContain(`${pillHtml("down", "down")} <span class="s"><span title="${s.polled_at}">just now</span></span>`);
+    expect(page).toContain(pillHtml("stale", "2 need attention"));
+    expect(page).not.toContain("ECONNREFUSED");
+    const overview = dashboardPage(s, "test");
+    expect(overview).toContain(`<h1>test suite ${pillHtml("down", "1 down")}</h1>`);
+    expect(overview).not.toContain("outside the services");
+    expect(dashboardPage(s, "test", { admin: true })).toContain("ECONNREFUSED");
+    // "Since" is kept from poll to poll, as for a service.
+    w.tick(5);
+    expect((await poller.poll()).publishing!.instances[0].since).toBe(s.polled_at);
+  });
+
+  it("are checked by Gatus, and have no page in a suite without them", async () => {
+    const checks = gatusConfig(withPublishing(publishing, { uptime: { url: "http://g:8080" } }));
+    expect(checks).toContain(`  - name: "essays"\n    group: "test"\n    url: "http://essays.localdomain/health"`);
+    const s = await world().poller.poll();
+    expect(publishingPage(s, "test")).toBeUndefined();
+    expect(dashboardPage(s, "test")).not.toContain("/publishing");
+  });
+
+  it("are on the visitors' port", async () => {
+    const { poller } = publishingWorld();
+    await poller.poll();
+    const server = (await servePublic(poller, { host: "127.0.0.1", port: 0 }))!;
+    try {
+      const page = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/publishing`);
+      expect([page.status, (await page.text()).includes("localdomain")]).toEqual([200, false]);
+    } finally {
+      server.close();
+    }
   });
 });
 

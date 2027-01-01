@@ -1,4 +1,4 @@
-import { type ServiceConfig, type SuiteConfig, uptimeLink } from "./config.js";
+import { type PublishingConfig, type ServiceConfig, type SuiteConfig, uptimeLink } from "./config.js";
 import { type Finding, type ServiceState, findFindings, ownToolNames, toolGroupCounts, toolsTotal } from "./findings.js";
 import {
   type ChecksState, type Deployed, type FetchJson, type ListTools, type StatsState, type SubscribersState, type ToolsState,
@@ -20,6 +20,8 @@ export interface Snapshot {
   portal?: string;
   polled_at: string;
   services: ServiceState[];
+  /** The publishing app's instances: a service's state each, with no tools. */
+  publishing?: { app: string; repo?: string; instances: ServiceState[] };
   subscribers?: SubscribersState;
   checks?: ChecksState;
   tools_total: number;
@@ -206,7 +208,7 @@ export class Poller {
   private async pollOnce(relist = false): Promise<Snapshot> {
     const { config } = this;
     const at = this.clock().toISOString();
-    const [probed, subscribers, checks] = await Promise.all([
+    const [probed, subscribers, checks, publishing] = await Promise.all([
       Promise.all(config.services.map(async (service) => {
         const last = this.tools.get(service.name);
         const lastFork = this.forks.get(service.name);
@@ -237,6 +239,7 @@ export class Poller {
       })),
       config.subscribers ? probeSubscribers(config.subscribers.url, this.get, at) : undefined,
       config.checks ? probeChecks(config.checks.url, this.get, at) : undefined,
+      config.publishing ? this.publishingOf(config.publishing, at) : undefined,
     ]);
     const services = probed.map(({ service, health, tools, fork, stats }): ServiceState => {
       const up = health ? health.ok : tools?.ok === true;
@@ -255,11 +258,11 @@ export class Poller {
     // A newer tag served now shows in this same poll: its findings, its rows, and its numbers against GitHub.
     if (await this.autoSync(services, upstream, at, relist)) upstream = await this.skillsUpstreamOf(at, true);
     const issues = await this.issuesOf(at, relist);
-    const findings = findFindings(config, services, subscribers, checks, this.store, at, this.skills, portals, upstream, issues);
+    const findings = findFindings(config, services, subscribers, checks, this.store, at, this.skills, portals, upstream, issues, publishing?.instances);
     this.store.save();
     this.snapshot = {
       suite: config.suite, ...(config.portal ? { portal: config.portal } : {}), polled_at: at, services, ...(config.uptime ? { uptime: config.uptime.url } : {}),
-      ...(subscribers ? { subscribers } : {}), ...(checks ? { checks } : {}),
+      ...(publishing ? { publishing } : {}), ...(subscribers ? { subscribers } : {}), ...(checks ? { checks } : {}),
       tools_total: toolsTotal(services, this.skills, !!config.self), ...(config.tool_budget !== undefined ? { tool_budget: config.tool_budget } : {}),
       ...(config.portals ? { portals: config.portals.map((p): PortalRow => {
         const read = portals?.ok ? portals.portals.find((r) => r.name === p.name) : undefined;
@@ -282,6 +285,17 @@ export class Poller {
       findings,
     };
     return this.snapshot;
+  }
+
+  private async publishingOf({ app, repo, instances }: PublishingConfig, at: string): Promise<NonNullable<Snapshot["publishing"]>> {
+    return {
+      app, ...(repo ? { repo } : {}),
+      instances: await Promise.all(instances.map(async ({ health: url, ...instance }): Promise<ServiceState> => {
+        const health = await probeHealth(url, this.get, at);
+        const uptime = uptimeLink(this.config, instance.name);
+        return { ...instance, repo: repo ?? app, third_party: false, up: health.ok, since: this.store.since(instance.name, health.ok, at), ...(uptime ? { uptime } : {}), health };
+      })),
+    };
   }
 
   /**

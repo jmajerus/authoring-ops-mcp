@@ -1,12 +1,13 @@
 # authoring-ops-mcp
 
-The front door to the authoring suite behind the Authoring Portal (`suite_` there). It has three jobs:
+The front door to the authoring suite behind the Authoring Portal (`suite_` there). It has four jobs:
 
 - **Routing.** Its MCP instructions tell an agent which server does what and where to start (holdings'
   `find_work` for anything the owner has). The portal shows them ahead of every other server's.
 - **Health.** It polls every service each minute and answers whether the suite is working. Each finding says
   how bad it is and who owns the fix. A page at `/` shows anyone how many need attention in each service; on
   the LAN each count opens the page that lists those findings, and `/admin` adds the errors.
+- **Publishing.** It shows each instance of the publishing app ([iasp-publisher](https://github.com/jmajerus/iasp-publisher)): up or down, what it runs, and how many pieces it has published.
 - **Skills.** It serves the [authoring skills](https://github.com/jmajerus/authoring-skills) to sessions that
   have none installed, follows the skills repository's release tags (each new one that passes a safety gate is
   served without a deploy), and checks that every tool the skills call is still listed by its service.
@@ -23,7 +24,7 @@ It reads and reports, and changes no service: the one thing it writes is its own
 
 | Tool | What it answers |
 |---|---|
-| `status` | Every service: up or down and since when, version, deployed branch and commit, tool count. Each terminology subscriber's lag, the suite's tool total, the skills' ref, and each open finding in a line with who owns the fix (the first ten), so a client without `findings` can act on them |
+| `status` | Every service: up or down and since when, version, deployed branch and commit, tool count. Each publishing instance, and how many pieces it has published. Each terminology subscriber's lag, the suite's tool total, the skills' ref, and each open finding in a line with who owns the fix (the first ten), so a client without `findings` can act on them |
 | `findings` | What needs attention, worst and oldest first, each with a severity (`fail`: wrong now; `drift`: healing or waiting for a person), who owns the fix, and when it was first seen. With `workarounds: true`, also the skills' workarounds for each service's tools |
 | `list_skills` | The skills this release carries: name, when to use each, its files |
 | `get_skill` | One skill's `SKILL.md` or another of its files, as text to follow |
@@ -59,6 +60,11 @@ repository, its admin and public pages, a third party's project (`upstream`), an
 (`fork`: `{ repo, branch, installed, deploy_command }`, where `installed` says where to read the commit the server runs and `deploy_command` is what a finding tells the fork's owner to run), and where
 another service keeps its numbers (`stats`: `{ url, owner }`; zotero-mcp's are holdings-mcp's `/api/zotero/stats`); where the
 subscribers and checks are read; the routing lines in the instructions (`guidance`); the tool budget; which portal each tool belongs in (`portals`, below); and the skills ref a release carries. The code names none of them. `OPS_SUITE` chooses the file.
+
+`publishing` names the publishing app and its instances, one for each site: `{ app, repo, instances: [{ name, health, admin, public }] }`.
+They aren't services, since no agent connects to them and they list no tools. Each is polled by its `/health`, with the
+same findings as a service when it is down or was deployed from a branch or with uncommitted changes. `admin` is the app's
+own address, which only the LAN pages link; `public` is where readers find what it publishes.
 
 Keep the guidance short: the portal joins every server's instructions and cuts the whole off at a length.
 
@@ -237,13 +243,14 @@ whether it's an accepted limit or file a new issue; closed as a duplicate, point
 
 | Path | Who | What |
 |---|---|---|
-| `/` | anyone | the public overview: services and findings by owner, and a card for each other tab with its count and how it stands. No addresses, no error text, no links to anything writable. Every public page has the same row of tabs (Overview, Tools, Skills, Subscribers, and Admin on the LAN) |
+| `/` | anyone | the public overview: services and findings by owner, and a card for each other tab with its count and how it stands. No addresses, no error text, no links to anything writable. Every public page has the same row of tabs (Overview, Tools, Skills, Subscribers, Publishing, and Admin on the LAN) |
 | `/skills` | anyone | the skills this release carries: what each does, the services it works through, and whether the tools it calls are still listed |
 | `/subscribers` | anyone | each terminology subscriber: current, behind, or blocked, and when it last asked. Not what a blocked one said; that's on `/admin`. No page for a suite without a registry |
+| `/publishing` | anyone | each instance of the publishing app: up or down, how many pieces it has published, its site, and what it runs. Nothing of what isn't published. On the LAN each name opens the app. No page for a suite without one |
 | `/services/<name>` | anyone | one service's page: up or down, its version, its tools, with the portal the suite config puts each in and whether the skills call it (✓) or only mention it, the workarounds the skills carry for them, its findings (summaries only), and, where another service keeps them, its numbers (for zotero-mcp, the library's items, collections, notes, and attachments from holdings-mcp's mirror; counts only, no library ID). The public page links here for a service with no public page of its own, such as zotero-mcp |
 | `/tools` | anyone | every tool the suite lists, as the suite config sorts it: counts by group and service, then a table for each group, with whether the skills call each tool (✓) or only mention it, and any a list names that its service no longer lists. Tool names only |
 | `/favicon.svg` | anyone | the pages' icon: a heartbeat on deep teal, in the siblings' style |
-| `/admin` | LAN | everything on one page (services, tool counts, subscribers, skills), with what each failing source said, the services' admin pages, the holdings worklist, and **Poll now** (checks everything at once, then says which findings it opened and closed) |
+| `/admin` | LAN | everything on one page (services, tool counts, publishing instances, subscribers, skills), with what each failing source said, the services' admin pages, the holdings worklist, and **Poll now** (checks everything at once, then says which findings it opened and closed) |
 | `POST /admin/poll` | LAN | the admin page's button: poll now, then back to `/admin`. Only with a browser's word that it came from this server's page (`Origin` or `Sec-Fetch-Site`) |
 | `POST /admin/skills/rollback`, `/admin/skills/resume` | LAN | with `skills.auto_sync`, the admin page's buttons: serve the synced tag below the one served and skip the one rolled back from, or take the latest tag again; then poll and go back to `/admin`. The same check as `/admin/poll` |
 | `/health` | LAN | this server's own health, under the contract, with the skills ref it carries |
